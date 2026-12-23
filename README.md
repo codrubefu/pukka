@@ -70,8 +70,9 @@ All endpoints are under `/api/v1`. Everything except `login` requires `Authoriza
 | GET | `/categories?per_page=15&page=1` | Active categories with their active subcategories (paginated, `per_page` ≤ 100) |
 | GET | `/products?per_page=15&page=1` | Active products with their stock and all their prices (paginated, `per_page` ≤ 500) |
 | GET | `/products/{idprod}` | One active product with its stock and all its prices (404 if it is inactive or does not exist) |
+| GET | `/products/stock/{idprod}` | Only the stock of one active product: `{"data": {"stoc": "12.000"}}` (404 if it is inactive or does not exist) |
 
-`/products` accepts these optional filters, combined with AND: `idclasa` and `idgrupa` (ids from `/categories`), `clasa` and `grupa` (exact names, case-insensitive). An unknown value returns an empty list; an invalid or empty one returns 422.
+`/products` accepts these optional filters, combined with AND: `idclasa` and `idgrupa` (ids from `/categories`), `clasa` and `grupa` (exact names, case-insensitive), `stoc` (`1` = only products whose `stoc` is greater than 1, `0` = all products, same as leaving it out). An unknown class or group returns an empty list; an invalid or empty one returns 422.
 
 `stoc` is the available stock (`dbo.detprod.disponibil`) in the shop warehouse only, set by `ERP_STOCK_GEST` (default 1). Damaged and expired goods are kept in other warehouses and are not included.
 

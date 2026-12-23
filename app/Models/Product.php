@@ -66,6 +66,24 @@ class Product extends Model
     }
 
     /**
+     * Products with more than 1 available in the configured warehouse. Does not
+     * use whereHas('stock'): that relation joins dbo.genprod again, which would
+     * hide the outer product from the subquery.
+     *
+     * @param  Builder<Product>  $query
+     */
+    #[Scope]
+    protected function inStock(Builder $query): void
+    {
+        $query->whereExists(ProductStock::query()
+            ->whereColumn('dbo.detprod.clasa', 'dbo.genprod.clasa')
+            ->whereColumn('dbo.detprod.grupa', 'dbo.genprod.grupa')
+            ->whereColumn('dbo.detprod.art', 'dbo.genprod.art')
+            ->where('dbo.detprod.gest', config('erp.stock_gest'))
+            ->where('dbo.detprod.disponibil', '>', 1));
+    }
+
+    /**
      * @return array<string, string>
      */
     protected function casts(): array

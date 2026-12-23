@@ -23,6 +23,7 @@ class IndexProductRequest extends FormRequest
             'idgrupa' => ['sometimes', 'integer', 'digits_between:1,18'],
             'clasa' => ['sometimes', 'string', 'max:30'],
             'grupa' => ['sometimes', 'string', 'max:20'],
+            'stoc' => ['sometimes', 'boolean'],
         ];
     }
 }

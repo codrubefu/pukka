@@ -17,5 +17,7 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
         Route::get('products', [ProductController::class, 'index'])->name('products.index');
         Route::get('products/{product}', [ProductController::class, 'show'])
             ->where('product', '[0-9]{1,18}')->name('products.show');
+        Route::get('products/stock/{product}', [ProductController::class, 'stock'])
+            ->where('product', '[0-9]{1,18}')->name('products.stock');
     });
 });

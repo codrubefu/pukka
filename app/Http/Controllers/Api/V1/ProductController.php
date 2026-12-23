@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Product\IndexProductRequest;
 use App\Http\Resources\ProductResource;
+use App\Http\Resources\ProductStockResource;
 use App\Models\Category;
 use App\Models\Product;
 use App\Models\Subcategory;
@@ -31,6 +32,7 @@ class ProductController extends Controller
             new OA\Parameter(name: 'idgrupa', in: 'query', required: false, description: 'Group id (subcategory) from /categories', schema: new OA\Schema(type: 'integer')),
             new OA\Parameter(name: 'clasa', in: 'query', required: false, description: 'Exact class name, case-insensitive', schema: new OA\Schema(type: 'string', maxLength: 30)),
             new OA\Parameter(name: 'grupa', in: 'query', required: false, description: 'Exact group name, case-insensitive', schema: new OA\Schema(type: 'string', maxLength: 20)),
+            new OA\Parameter(name: 'stoc', in: 'query', required: false, description: '1 = only products with more than 1 in available shop stock; 0 = all products', schema: new OA\Schema(type: 'integer', default: 0, enum: [0, 1])),
             new OA\Parameter(name: 'per_page', in: 'query', required: false, schema: new OA\Schema(type: 'integer', default: 15, maximum: 500, minimum: 1)),
             new OA\Parameter(name: 'page', in: 'query', required: false, schema: new OA\Schema(type: 'integer', default: 1, minimum: 1)),
         ],
@@ -56,6 +58,7 @@ class ProductController extends Controller
                 ->whereIn('grupa', Subcategory::query()->select('den')->whereKey($request->validated('idgrupa'))))
             ->when($request->has('clasa'), fn (Builder $query) => $query->where('clasa', $request->validated('clasa')))
             ->when($request->has('grupa'), fn (Builder $query) => $query->where('grupa', $request->validated('grupa')))
+            ->when($request->boolean('stoc'), fn (Builder $query) => $query->inStock())
             ->orderBy('idprod')
             ->paginate($perPage)
             ->withQueryString();
@@ -81,6 +84,33 @@ class ProductController extends Controller
     public function show(string $product): ProductResource
     {
         return new ProductResource($this->activeProducts()->findOrFail($product));
+    }
+
+    #[OA\Get(
+        path: '/api/v1/products/stock/{idprod}',
+        summary: 'Get only the stock of one active product',
+        security: [['bearerAuth' => []]],
+        tags: ['Products'],
+        parameters: [
+            new OA\Parameter(name: 'idprod', in: 'path', required: true, schema: new OA\Schema(type: 'integer', example: 92964)),
+        ],
+        responses: [
+            new OA\Response(response: 200, description: 'OK', content: new OA\JsonContent(properties: [new OA\Property(property: 'data', ref: '#/components/schemas/ProductStock')])),
+            new OA\Response(response: 401, ref: '#/components/responses/Unauthenticated'),
+            new OA\Response(response: 404, ref: '#/components/responses/NotFound'),
+            new OA\Response(response: 429, ref: '#/components/responses/TooManyRequests'),
+        ],
+    )]
+    public function stock(string $product): ProductStockResource
+    {
+        return new ProductStockResource(Product::query()
+            ->select('idprod')
+            ->active()
+            ->with([
+                'stock' => fn (HasOne $query) => $query
+                    ->select(['dbo.genprod.idprod', 'dbo.detprod.iddetprod', 'dbo.detprod.disponibil']),
+            ])
+            ->findOrFail($product));
     }
 
     /**

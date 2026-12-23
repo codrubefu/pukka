@@ -279,6 +279,39 @@ test('filters products by class or group', function (string $filter) {
         ->assertJsonPath('data.*.idprod', [$match->idprod]);
 })->with(['idclasa', 'idgrupa', 'clasa', 'grupa']);
 
+test('the stock filter lists only products with more than 1 available in the shop warehouse', function () {
+    Sanctum::actingAs(User::factory()->create());
+
+    $key = ['clasa' => 'CLASA A', 'grupa' => 'GRUPA A', 'art' => 'ART A'];
+    $match = Product::factory()->create($key);
+    ProductStock::factory()->forProduct($match)->create(['stoc' => 1.001]);
+
+    foreach (['clasa', 'grupa', 'art'] as $column) {
+        Product::factory()->create([...$key, $column => 'ALTUL']);
+    }
+
+    [$exactlyOne, $reserved, $otherWarehouse] = Product::factory()->count(3)->create();
+    ProductStock::factory()->forProduct($exactlyOne)->create(['stoc' => 1]);
+    ProductStock::factory()->forProduct($reserved)->create(['stoc' => 10, 'rezervat' => 9]);
+    ProductStock::factory()->forProduct($otherWarehouse)->create(['gest' => 3, 'stoc' => 20]);
+
+    $this->getJson('/api/v1/products?stoc=1')
+        ->assertOk()
+        ->assertJsonPath('data.*.idprod', [$match->idprod])
+        ->assertJsonPath('meta.total', 1);
+});
+
+test('a stock filter of 0 lists products regardless of their stock', function () {
+    Sanctum::actingAs(User::factory()->create());
+
+    [$inStock, $withoutStock] = Product::factory()->count(2)->create();
+    ProductStock::factory()->forProduct($inStock)->create(['stoc' => 5]);
+
+    $this->getJson('/api/v1/products?stoc=0')
+        ->assertOk()
+        ->assertJsonPath('data.*.idprod', [$inStock->idprod, $withoutStock->idprod]);
+});
+
 test('combined filters only list products matching all of them', function () {
     Sanctum::actingAs(User::factory()->create());
 
@@ -332,6 +365,8 @@ test('rejects invalid filters', function (string $filter, string $value) {
     'group name too long' => ['grupa', str_repeat('A', 21)],
     'empty class id' => ['idclasa', ''],
     'empty class name' => ['clasa', ''],
+    'stock not 1 or 0' => ['stoc', '2'],
+    'empty stock' => ['stoc', ''],
 ]);
 
 test('showing a product returns 401 without a token', function () {
@@ -367,6 +402,51 @@ test('showing an unknown or malformed product id returns 404', function (string 
     Sanctum::actingAs(User::factory()->create());
 
     $this->getJson("/api/v1/products/{$id}")->assertNotFound();
+})->with([
+    'unknown' => '999999',
+    'not a number' => 'abc',
+    'too long' => '1000000000000000000',
+]);
+
+test('showing the stock of a product returns 401 without a token', function () {
+    $this->getJson('/api/v1/products/stock/1')->assertUnauthorized();
+});
+
+test('shows only the available shop stock of a product', function () {
+    Sanctum::actingAs(User::factory()->create());
+
+    [$other, $product] = Product::factory()->count(2)->create();
+    ProductStock::factory()->forProduct($other)->create(['stoc' => 3]);
+    ProductStock::factory()->forProduct($product)->create(['stoc' => 10, 'rezervat' => 2.5]);
+    ProductStock::factory()->forProduct($product)->create(['gest' => 3, 'stoc' => 20]);
+
+    $this->getJson("/api/v1/products/stock/{$product->idprod}")
+        ->assertOk()
+        ->assertExactJson(['data' => ['stoc' => '7.500']]);
+});
+
+test('shows zero stock for a product without a row in the shop warehouse', function () {
+    Sanctum::actingAs(User::factory()->create());
+
+    $product = Product::factory()->create();
+
+    $this->getJson("/api/v1/products/stock/{$product->idprod}")
+        ->assertOk()
+        ->assertExactJson(['data' => ['stoc' => '0.000']]);
+});
+
+test('showing the stock of an inactive product returns 404', function () {
+    Sanctum::actingAs(User::factory()->create());
+
+    $product = Product::factory()->inactive()->create();
+
+    $this->getJson("/api/v1/products/stock/{$product->idprod}")->assertNotFound();
+});
+
+test('showing the stock of an unknown or malformed product id returns 404', function (string $id) {
+    Sanctum::actingAs(User::factory()->create());
+
+    $this->getJson("/api/v1/products/stock/{$id}")->assertNotFound();
 })->with([
     'unknown' => '999999',
     'not a number' => 'abc',
