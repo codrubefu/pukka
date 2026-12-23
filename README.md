@@ -68,10 +68,12 @@ All endpoints are under `/api/v1`. Everything except `login` requires `Authoriza
 | GET | `/auth/me` | Current user |
 | POST | `/auth/logout` | Revoke the current token |
 | GET | `/categories?per_page=15&page=1` | Active categories with their active subcategories (paginated, `per_page` ≤ 100) |
-| GET | `/products?per_page=15&page=1` | Active products with all their prices (paginated, `per_page` ≤ 500) |
-| GET | `/products/{idprod}` | One active product with all its prices (404 if it is inactive or does not exist) |
+| GET | `/products?per_page=15&page=1` | Active products with their stock and all their prices (paginated, `per_page` ≤ 500) |
+| GET | `/products/{idprod}` | One active product with its stock and all its prices (404 if it is inactive or does not exist) |
 
 `/products` accepts these optional filters, combined with AND: `idclasa` and `idgrupa` (ids from `/categories`), `clasa` and `grupa` (exact names, case-insensitive). An unknown value returns an empty list; an invalid or empty one returns 422.
+
+`stoc` is the available stock (`dbo.detprod.disponibil`) in the shop warehouse only, set by `ERP_STOCK_GEST` (default 1). Damaged and expired goods are kept in other warehouses and are not included.
 
 **Creating users:** there is no registration endpoint. Accounts are created only from the command line. The command asks for the name (unique, used to log in), e-mail and password, and suggests a generated password (press Enter to use it):
 

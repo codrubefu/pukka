@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Query\JoinClause;
 
 /**
@@ -38,6 +39,21 @@ class Product extends Model
                 ->on('dbo.genprod.clasa', '=', 'dbo.pret.clasa')
                 ->on('dbo.genprod.grupa', '=', 'dbo.pret.grupa')
                 ->on('dbo.genprod.art', '=', 'dbo.pret.art'));
+    }
+
+    /**
+     * Stock in the configured warehouse, linked like the prices.
+     *
+     * @return HasOne<ProductStock, $this>
+     */
+    public function stock(): HasOne
+    {
+        return $this->hasOne(ProductStock::class, 'dbo.genprod.idprod', 'idprod')
+            ->join('dbo.genprod', fn (JoinClause $join) => $join
+                ->on('dbo.genprod.clasa', '=', 'dbo.detprod.clasa')
+                ->on('dbo.genprod.grupa', '=', 'dbo.detprod.grupa')
+                ->on('dbo.genprod.art', '=', 'dbo.detprod.art'))
+            ->where('dbo.detprod.gest', config('erp.stock_gest'));
     }
 
     /**

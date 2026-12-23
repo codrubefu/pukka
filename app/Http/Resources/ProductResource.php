@@ -23,6 +23,7 @@ use OpenApi\Attributes as OA;
         new OA\Property(property: 'tip', type: 'string', example: 'Produs Finit', nullable: true),
         new OA\Property(property: 'activ', type: 'boolean', example: true),
         new OA\Property(property: 'webdesc', type: 'string', nullable: true),
+        new OA\Property(property: 'stoc', type: 'string', example: '12.000', description: 'Available shop stock (stock minus reservations), decimal as string; can be negative'),
         new OA\Property(property: 'preturi', type: 'array', items: new OA\Items(ref: '#/components/schemas/ProductPrice')),
     ],
 )]
@@ -48,6 +49,7 @@ class ProductResource extends JsonResource
             'tip' => $this->tip,
             'activ' => $this->activ,
             'webdesc' => $this->webdesc,
+            'stoc' => $this->stock->disponibil ?? '0.000',
             'preturi' => ProductPriceResource::collection($this->whenLoaded('prices')),
         ];
     }

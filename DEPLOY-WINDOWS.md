@@ -138,6 +138,7 @@ CREATE USER pukka_app FOR LOGIN pukka_app;
 
 GRANT SELECT ON dbo.genprod  TO pukka_app;
 GRANT SELECT ON dbo.pret     TO pukka_app;
+GRANT SELECT ON dbo.detprod  TO pukka_app;
 GRANT SELECT ON dbo.clsprod  TO pukka_app;
 GRANT SELECT ON dbo.clsgrp   TO pukka_app;
 GRANT SELECT ON dbo.grpprod  TO pukka_app;

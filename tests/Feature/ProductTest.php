@@ -3,6 +3,7 @@
 use App\Models\Category;
 use App\Models\Product;
 use App\Models\ProductPrice;
+use App\Models\ProductStock;
 use App\Models\Subcategory;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
@@ -46,6 +47,20 @@ beforeEach(function () {
         compid char(30) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
         idpret numeric(18,0) IDENTITY(1,1) NOT NULL,
         CONSTRAINT PK_pret PRIMARY KEY (idpret)
+    )');
+
+    DB::statement('CREATE TABLE dbo.detprod (
+        idfirma numeric(18,0) DEFAULT 1 NULL,
+        clasa char(30) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
+        grupa char(20) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
+        art char(30) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
+        gest int NOT NULL,
+        dep int NULL,
+        stoc numeric(10,3) DEFAULT 0 NULL,
+        rezervat numeric(10,3) DEFAULT 0 NULL,
+        iddetprod numeric(18,0) IDENTITY(1,1) NOT NULL,
+        disponibil AS ([stoc]-[rezervat]),
+        CONSTRAINT PK_detprod PRIMARY KEY (iddetprod)
     )');
 
     DB::statement('CREATE TABLE dbo.clsprod (
@@ -96,6 +111,8 @@ test('lists a product with all its prices and without char padding', function ()
         'pret' => 0.5, 'pretdesc' => '', 'pretnir' => true, 'data' => null,
     ]);
 
+    ProductStock::factory()->forProduct($product)->create(['stoc' => 12.5]);
+
     $response = $this->getJson('/api/v1/products')->assertOk();
 
     expect($response->json('data'))->toBe([[
@@ -113,6 +130,7 @@ test('lists a product with all its prices and without char padding', function ()
         'tip' => 'Produs Finit',
         'activ' => true,
         'webdesc' => null,
+        'stoc' => '12.500',
         'preturi' => [
             ['idpret' => $other->idpret, 'pret' => '48.0000', 'pretdesc' => 'PROMO', 'cf' => true, 'pretnir' => false, 'data' => '2026-12-16T00:24:48+00:00'],
             ['idpret' => $current->idpret, 'pret' => '0.5000', 'pretdesc' => '', 'cf' => true, 'pretnir' => true, 'data' => null],
@@ -144,6 +162,60 @@ test('keeps prices apart for products that differ only by one key column', funct
         ->assertOk()
         ->assertJsonPath('data.0.preturi.*.pret', ['10.0000'])
         ->assertJsonPath('data.1.preturi.*.pret', ['20.0000']);
+})->with(['clasa', 'grupa', 'art']);
+
+test('lists only the stock of the configured warehouse', function () {
+    Sanctum::actingAs(User::factory()->create());
+    config(['erp.stock_gest' => 4]);
+
+    $product = Product::factory()->create();
+    ProductStock::factory()->forProduct($product)->create(['gest' => 1, 'stoc' => 100]);
+    ProductStock::factory()->forProduct($product)->create(['gest' => 4, 'stoc' => 7]);
+    ProductStock::factory()->forProduct($product)->create(['gest' => 5, 'stoc' => 200]);
+
+    $this->getJson('/api/v1/products')
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.stoc', '7.000');
+});
+
+test('lists zero stock for a product without a row in the shop warehouse', function () {
+    Sanctum::actingAs(User::factory()->create());
+
+    $product = Product::factory()->create();
+    ProductStock::factory()->forProduct($product)->create(['gest' => 3, 'stoc' => 20]);
+
+    $this->getJson('/api/v1/products')
+        ->assertOk()
+        ->assertJsonPath('data.0.stoc', '0.000');
+});
+
+test('subtracts reservations from the stock and keeps negative values', function (float $stock, float $reserved, string $expected) {
+    Sanctum::actingAs(User::factory()->create());
+
+    $product = Product::factory()->create();
+    ProductStock::factory()->forProduct($product)->create(['stoc' => $stock, 'rezervat' => $reserved]);
+
+    $this->getJson('/api/v1/products')
+        ->assertOk()
+        ->assertJsonPath('data.0.stoc', $expected);
+})->with([
+    'reserved' => [10, 2.5, '7.500'],
+    'negative' => [-3, 0, '-3.000'],
+]);
+
+test('keeps stock apart for products that differ only by one key column', function (string $column) {
+    Sanctum::actingAs(User::factory()->create());
+
+    $key = ['clasa' => 'CLASA A', 'grupa' => 'GRUPA A', 'art' => 'ART A'];
+    $first = Product::factory()->create($key);
+    $second = Product::factory()->create([...$key, $column => 'ALTUL']);
+    ProductStock::factory()->forProduct($first)->create(['stoc' => 10]);
+    ProductStock::factory()->forProduct($second)->create(['stoc' => 20]);
+
+    $this->getJson('/api/v1/products')
+        ->assertOk()
+        ->assertJsonPath('data.*.stoc', ['10.000', '20.000']);
 })->with(['clasa', 'grupa', 'art']);
 
 test('does not list inactive products', function () {
@@ -266,17 +338,20 @@ test('showing a product returns 401 without a token', function () {
     $this->getJson('/api/v1/products/1')->assertUnauthorized();
 });
 
-test('shows a single product with its prices', function () {
+test('shows a single product with its prices and stock', function () {
     Sanctum::actingAs(User::factory()->create());
 
     [$other, $product] = Product::factory()->count(2)->create();
     ProductPrice::factory()->forProduct($other)->create(['pret' => 10]);
     ProductPrice::factory()->forProduct($product)->create(['pret' => 20]);
+    ProductStock::factory()->forProduct($other)->create(['stoc' => 3]);
+    ProductStock::factory()->forProduct($product)->create(['stoc' => 5]);
 
     $this->getJson("/api/v1/products/{$product->idprod}")
         ->assertOk()
         ->assertJsonPath('data.idprod', $product->idprod)
         ->assertJsonPath('data.art', $product->art)
+        ->assertJsonPath('data.stoc', '5.000')
         ->assertJsonPath('data.preturi.*.pret', ['20.0000']);
 });
 

@@ -10,6 +10,7 @@ use App\Models\Product;
 use App\Models\Subcategory;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use OpenApi\Attributes as OA;
 
@@ -22,7 +23,7 @@ class ProductController extends Controller
 
     #[OA\Get(
         path: '/api/v1/products',
-        summary: 'Export active products with all their prices (paginated); filters are combined with AND',
+        summary: 'Export active products with their stock and all their prices (paginated); filters are combined with AND',
         security: [['bearerAuth' => []]],
         tags: ['Products'],
         parameters: [
@@ -64,7 +65,7 @@ class ProductController extends Controller
 
     #[OA\Get(
         path: '/api/v1/products/{idprod}',
-        summary: 'Get one active product with all its prices',
+        summary: 'Get one active product with its stock and all its prices',
         security: [['bearerAuth' => []]],
         tags: ['Products'],
         parameters: [
@@ -83,7 +84,7 @@ class ProductController extends Controller
     }
 
     /**
-     * Active products with the columns and prices that ProductResource needs.
+     * Active products with the columns, stock and prices that ProductResource needs.
      *
      * @return Builder<Product>
      */
@@ -95,11 +96,15 @@ class ProductController extends Controller
                 'tax1', 'tax2', 'valuta', 'tip', 'activ', 'webdesc',
             ])
             ->active()
-            ->with(['prices' => fn (HasMany $query) => $query
-                ->select([
-                    'dbo.genprod.idprod', 'dbo.pret.idpret', 'dbo.pret.pret', 'dbo.pret.pretdesc',
-                    'dbo.pret.cf', 'dbo.pret.pretnir', 'dbo.pret.data',
-                ])
-                ->orderBy('dbo.pret.idpret')]);
+            ->with([
+                'stock' => fn (HasOne $query) => $query
+                    ->select(['dbo.genprod.idprod', 'dbo.detprod.iddetprod', 'dbo.detprod.disponibil']),
+                'prices' => fn (HasMany $query) => $query
+                    ->select([
+                        'dbo.genprod.idprod', 'dbo.pret.idpret', 'dbo.pret.pret', 'dbo.pret.pretdesc',
+                        'dbo.pret.cf', 'dbo.pret.pretnir', 'dbo.pret.data',
+                    ])
+                    ->orderBy('dbo.pret.idpret'),
+            ]);
     }
 }
