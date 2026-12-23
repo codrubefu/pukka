@@ -38,7 +38,7 @@ return [
         'database' => [
             'driver' => 'database',
             'connection' => env('DB_QUEUE_CONNECTION'),
-            'table' => env('DB_QUEUE_TABLE', env('DB_APP_SCHEMA', 'api').'.jobs'),
+            'table' => env('DB_QUEUE_TABLE', env('DB_APP_SCHEMA', 'dbo').'.api_jobs'),
             'queue' => env('DB_QUEUE', 'default'),
             'retry_after' => (int) env('DB_QUEUE_RETRY_AFTER', 90),
             'after_commit' => false,
@@ -104,7 +104,7 @@ return [
 
     'batching' => [
         'database' => env('DB_CONNECTION', 'sqlite'),
-        'table' => env('DB_APP_SCHEMA', 'api').'.job_batches',
+        'table' => env('DB_APP_SCHEMA', 'dbo').'.api_job_batches',
     ],
 
     /*
@@ -123,7 +123,7 @@ return [
     'failed' => [
         'driver' => env('QUEUE_FAILED_DRIVER', 'database-uuids'),
         'database' => env('DB_CONNECTION', 'sqlite'),
-        'table' => env('DB_APP_SCHEMA', 'api').'.failed_jobs',
+        'table' => env('DB_APP_SCHEMA', 'dbo').'.api_failed_jobs',
     ],
 
 ];

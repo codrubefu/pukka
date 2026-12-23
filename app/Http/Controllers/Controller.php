@@ -17,7 +17,8 @@ use OpenApi\Attributes as OA;
     description: 'Sanctum personal access token',
 )]
 #[OA\Tag(name: 'Auth', description: 'Authentication & tokens')]
-#[OA\Tag(name: 'Products', description: 'Products CRUD (example resource)')]
+#[OA\Tag(name: 'Categories', description: 'Product categories & subcategories')]
+#[OA\Tag(name: 'Products', description: 'Products & prices')]
 abstract class Controller
 {
     //

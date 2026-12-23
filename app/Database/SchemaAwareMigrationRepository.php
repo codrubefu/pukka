@@ -7,7 +7,7 @@ use Illuminate\Database\Migrations\DatabaseMigrationRepository;
 use InvalidArgumentException;
 
 /**
- * The migrations table lives in the app schema (e.g. api.migrations), so the
+ * The migrations table lives in the app schema (e.g. dbo.api_migrations), so the
  * schema has to exist before Laravel creates that table. Idempotent.
  */
 class SchemaAwareMigrationRepository extends DatabaseMigrationRepository

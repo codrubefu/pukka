@@ -28,7 +28,7 @@ test('a user can log in with valid credentials', function () {
     $user = User::factory()->create(['password' => strongPassword()]);
 
     $this->postJson('/api/v1/auth/login', [
-        'email' => $user->email,
+        'name' => $user->name,
         'password' => strongPassword(),
         'device_name' => 'tests',
     ])->assertOk()->assertJsonPath('token_type', 'Bearer');
@@ -38,24 +38,40 @@ test('a user can log in with valid credentials', function () {
         ->expires_at->not->toBeNull();
 });
 
-test('wrong password and unknown email get the same error', function () {
+test('login ignores case and surrounding spaces in the name', function () {
+    User::factory()->create(['name' => 'Ana Popescu', 'password' => strongPassword()]);
+
+    $this->postJson('/api/v1/auth/login', ['name' => ' ANA popescu ', 'password' => strongPassword()])
+        ->assertOk()
+        ->assertJsonPath('user.name', 'Ana Popescu');
+});
+
+test('login does not accept an email instead of the name', function () {
     $user = User::factory()->create(['password' => strongPassword()]);
 
-    $wrongPassword = $this->postJson('/api/v1/auth/login', ['email' => $user->email, 'password' => 'wrong-password-123']);
-    $unknownEmail = $this->postJson('/api/v1/auth/login', ['email' => 'nobody@example.com', 'password' => 'wrong-password-123']);
+    $this->postJson('/api/v1/auth/login', ['email' => $user->email, 'password' => strongPassword()])
+        ->assertUnprocessable()
+        ->assertOnlyJsonValidationErrors(['name']);
+});
+
+test('wrong password and unknown name get the same error', function () {
+    $user = User::factory()->create(['password' => strongPassword()]);
+
+    $wrongPassword = $this->postJson('/api/v1/auth/login', ['name' => $user->name, 'password' => 'wrong-password-123']);
+    $unknownName = $this->postJson('/api/v1/auth/login', ['name' => 'Nobody', 'password' => 'wrong-password-123']);
 
     $wrongPassword->assertUnprocessable();
-    $unknownEmail->assertUnprocessable();
-    expect($wrongPassword->json())->toEqual($unknownEmail->json());
+    $unknownName->assertUnprocessable();
+    expect($wrongPassword->json())->toEqual($unknownName->json());
 });
 
 test('login is rate limited after 5 attempts per minute', function () {
     foreach (range(1, 5) as $_) {
-        $this->postJson('/api/v1/auth/login', ['email' => 'x@example.com', 'password' => 'wrong-password'])
+        $this->postJson('/api/v1/auth/login', ['name' => 'Ana Popescu', 'password' => 'wrong-password'])
             ->assertUnprocessable();
     }
 
-    $this->postJson('/api/v1/auth/login', ['email' => 'x@example.com', 'password' => 'wrong-password'])
+    $this->postJson('/api/v1/auth/login', ['name' => 'Ana Popescu', 'password' => 'wrong-password'])
         ->assertTooManyRequests();
 });
 

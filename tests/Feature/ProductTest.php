@@ -1,141 +1,299 @@
 <?php
 
+use App\Models\Category;
 use App\Models\Product;
+use App\Models\ProductPrice;
+use App\Models\Subcategory;
 use App\Models\User;
+use Illuminate\Support\Facades\DB;
 use Laravel\Sanctum\Sanctum;
 
-test('guests cannot access any product endpoint', function () {
-    $product = Product::factory()->create();
+/**
+ * The ERP tables are not created by migrations. Recreate the columns used here
+ * with their real types; the test transaction rolls them back.
+ */
+beforeEach(function () {
+    DB::statement("CREATE TABLE dbo.genprod (
+        idfirma numeric(18,0) DEFAULT 1 NULL,
+        clasa char(30) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
+        grupa char(20) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
+        art char(30) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
+        desc1 char(60) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
+        desc2 nvarchar(60) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
+        um nvarchar(3) COLLATE SQL_Latin1_General_CP1_CI_AS DEFAULT 'BUC' NULL,
+        upc char(40) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
+        tax1 numeric(6,4) DEFAULT 0.24 NULL,
+        tax2 numeric(6,4) DEFAULT 0 NULL,
+        valuta nvarchar(3) COLLATE SQL_Latin1_General_CP1_CI_AS DEFAULT 'RON' NULL,
+        stdcost numeric(11,2) NULL,
+        tip nvarchar(30) COLLATE SQL_Latin1_General_CP1_CI_AS DEFAULT 'Produs Finit' NULL,
+        activ bit DEFAULT 1 NULL,
+        idprod numeric(18,0) IDENTITY(1,1) NOT NULL,
+        webdesc nvarchar(500) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
+        CONSTRAINT PK_genprod PRIMARY KEY (idprod)
+    )");
 
+    DB::statement('CREATE TABLE dbo.pret (
+        idfirma numeric(18,0) DEFAULT 1 NULL,
+        clasa char(30) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
+        grupa char(20) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
+        art char(30) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
+        pret numeric(13,4) NULL,
+        pretdesc char(30) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
+        cf bit NULL,
+        pretnir bit DEFAULT 0 NULL,
+        [data] datetime NULL,
+        compid char(30) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
+        idpret numeric(18,0) IDENTITY(1,1) NOT NULL,
+        CONSTRAINT PK_pret PRIMARY KEY (idpret)
+    )');
+
+    DB::statement('CREATE TABLE dbo.clsprod (
+        idfirma numeric(18,0) DEFAULT 1 NULL,
+        den char(30) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
+        activ bit DEFAULT 1 NULL,
+        [data] datetime NULL,
+        utilizator char(20) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
+        idclasa numeric(18,0) IDENTITY(1,1) NOT NULL,
+        CONSTRAINT PK_clsprod PRIMARY KEY (idclasa)
+    )');
+
+    DB::statement('CREATE TABLE dbo.grpprod (
+        idfirma numeric(18,0) DEFAULT 1 NULL,
+        den char(20) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
+        activ bit DEFAULT 1 NULL,
+        [data] datetime NULL,
+        utilizator char(20) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
+        idgrupa numeric(18,0) IDENTITY(1,1) NOT NULL,
+        prcom numeric(6,2) DEFAULT 0 NULL,
+        stocafis bit DEFAULT 1 NULL,
+        CONSTRAINT PK_grpprod PRIMARY KEY (idgrupa)
+    )');
+});
+
+test('listing products returns 401 without a token', function () {
     $this->getJson('/api/v1/products')->assertUnauthorized();
-    $this->postJson('/api/v1/products', [])->assertUnauthorized();
-    $this->getJson("/api/v1/products/{$product->id}")->assertUnauthorized();
-    $this->putJson("/api/v1/products/{$product->id}", [])->assertUnauthorized();
-    $this->deleteJson("/api/v1/products/{$product->id}")->assertUnauthorized();
 });
 
-describe('authenticated', function () {
-    beforeEach(function () {
-        Sanctum::actingAs(User::factory()->create());
-    });
+test('lists a product with all its prices and without char padding', function () {
+    Sanctum::actingAs(User::factory()->create());
 
-    test('lists products with pagination', function () {
-        Product::factory()->count(20)->create();
+    $product = Product::factory()->create([
+        'clasa' => 'INGHETATA',
+        'grupa' => 'GILDO',
+        'art' => 'TIRAMISU 500ML',
+        'desc1' => 'Inghetata tiramisu',
+        'desc2' => '   ',
+        'upc' => null,
+        'tax1' => 0,
+        'tax2' => 0.11,
+        'webdesc' => null,
+    ]);
+    $other = ProductPrice::factory()->forProduct($product)->create([
+        'pret' => 48, 'pretdesc' => 'PROMO', 'pretnir' => false, 'data' => '2026-12-16 00:24:48',
+    ]);
+    $current = ProductPrice::factory()->forProduct($product)->create([
+        'pret' => 0.5, 'pretdesc' => '', 'pretnir' => true, 'data' => null,
+    ]);
 
-        $this->getJson('/api/v1/products?per_page=5')
-            ->assertOk()
-            ->assertJsonCount(5, 'data')
-            ->assertJsonPath('meta.per_page', 5)
-            ->assertJsonPath('meta.total', 20);
-    });
+    $response = $this->getJson('/api/v1/products')->assertOk();
 
-    test('per_page is capped at 100', function () {
-        Product::factory()->count(3)->create();
-
-        $this->getJson('/api/v1/products?per_page=100000')
-            ->assertOk()
-            ->assertJsonPath('meta.per_page', 100);
-    });
-
-    test('sorts by a whitelisted column', function () {
-        Product::factory()->create(['name' => 'B', 'price' => 20]);
-        Product::factory()->create(['name' => 'A', 'price' => 30]);
-        Product::factory()->create(['name' => 'C', 'price' => 10]);
-
-        $this->getJson('/api/v1/products?sort=-price')
-            ->assertOk()
-            ->assertJsonPath('data.0.name', 'A')
-            ->assertJsonPath('data.2.name', 'C');
-    });
-
-    test('an unknown sort column is ignored instead of reaching SQL', function () {
-        Product::factory()->count(2)->create();
-
-        $this->getJson('/api/v1/products?sort=name;DROP TABLE api.products--')
-            ->assertOk()
-            ->assertJsonCount(2, 'data');
-    });
-
-    test('search matches LIKE wildcards literally', function () {
-        Product::factory()->create(['name' => '100% Cotton']);
-        Product::factory()->create(['name' => 'Polyester']);
-
-        $this->getJson('/api/v1/products?q=%25')
-            ->assertOk()
-            ->assertJsonCount(1, 'data')
-            ->assertJsonPath('data.0.name', '100% Cotton');
-    });
-
-    test('creates a product', function () {
-        $this->postJson('/api/v1/products', [
-            'name' => 'Laptop Pro 14',
-            'sku' => 'LAP-0014',
-            'price' => 4999.9,
-            'stock' => 12,
-        ])->assertCreated()
-            ->assertJsonPath('data.sku', 'LAP-0014')
-            ->assertJsonPath('data.price', '4999.90');
-
-        $this->assertDatabaseHas(Product::class, ['sku' => 'LAP-0014']);
-    });
-
-    test('ignores fields that are not allowed', function () {
-        $this->postJson('/api/v1/products', [
-            'id' => 999,
-            'name' => 'Mouse',
-            'sku' => 'MOU-1',
-            'price' => 50,
-        ])->assertCreated();
-
-        expect(Product::where('sku', 'MOU-1')->value('id'))->not->toBe(999);
-    });
-
-    test('validates product input', function () {
-        Product::factory()->create(['sku' => 'TAKEN']);
-
-        $this->postJson('/api/v1/products', [
-            'name' => '',
-            'sku' => 'TAKEN',
-            'price' => -1,
-            'stock' => 'many',
-        ])->assertUnprocessable()->assertJsonValidationErrors(['name', 'sku', 'price', 'stock']);
-    });
-
-    test('shows a product', function () {
-        $product = Product::factory()->create();
-
-        $this->getJson("/api/v1/products/{$product->id}")
-            ->assertOk()
-            ->assertJsonPath('data.id', $product->id);
-    });
-
-    test('returns 404 as JSON for a missing product', function () {
-        $this->getJson('/api/v1/products/999999')->assertNotFound()->assertJsonStructure(['message']);
-    });
-
-    test('updates a product partially', function () {
-        $product = Product::factory()->create(['name' => 'Old', 'sku' => 'KEEP-1']);
-
-        $this->putJson("/api/v1/products/{$product->id}", ['name' => 'New'])
-            ->assertOk()
-            ->assertJsonPath('data.name', 'New')
-            ->assertJsonPath('data.sku', 'KEEP-1');
-    });
-
-    test('update keeps its own sku unique check', function () {
-        $product = Product::factory()->create(['sku' => 'MINE']);
-        Product::factory()->create(['sku' => 'OTHER']);
-
-        $this->putJson("/api/v1/products/{$product->id}", ['sku' => 'MINE'])->assertOk();
-        $this->putJson("/api/v1/products/{$product->id}", ['sku' => 'OTHER'])
-            ->assertUnprocessable()->assertJsonValidationErrors(['sku']);
-    });
-
-    test('deletes a product', function () {
-        $product = Product::factory()->create();
-
-        $this->deleteJson("/api/v1/products/{$product->id}")->assertNoContent();
-
-        $this->assertModelMissing($product);
-    });
+    expect($response->json('data'))->toBe([[
+        'idprod' => $product->idprod,
+        'clasa' => 'INGHETATA',
+        'grupa' => 'GILDO',
+        'art' => 'TIRAMISU 500ML',
+        'desc1' => 'Inghetata tiramisu',
+        'desc2' => '',
+        'um' => 'BUC',
+        'upc' => null,
+        'tax1' => '0.0000',
+        'tax2' => '0.1100',
+        'valuta' => 'RON',
+        'tip' => 'Produs Finit',
+        'activ' => true,
+        'webdesc' => null,
+        'preturi' => [
+            ['idpret' => $other->idpret, 'pret' => '48.0000', 'pretdesc' => 'PROMO', 'cf' => true, 'pretnir' => false, 'data' => '2026-12-16T00:24:48+00:00'],
+            ['idpret' => $current->idpret, 'pret' => '0.5000', 'pretdesc' => '', 'cf' => true, 'pretnir' => true, 'data' => null],
+        ],
+    ]]);
 });
+
+test('lists a product without prices with an empty price list', function () {
+    Sanctum::actingAs(User::factory()->create());
+
+    Product::factory()->create();
+
+    $this->getJson('/api/v1/products')
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.preturi', []);
+});
+
+test('keeps prices apart for products that differ only by one key column', function (string $column) {
+    Sanctum::actingAs(User::factory()->create());
+
+    $key = ['clasa' => 'CLASA A', 'grupa' => 'GRUPA A', 'art' => 'ART A'];
+    $first = Product::factory()->create($key);
+    $second = Product::factory()->create([...$key, $column => 'ALTUL']);
+    ProductPrice::factory()->forProduct($first)->create(['pret' => 10]);
+    ProductPrice::factory()->forProduct($second)->create(['pret' => 20]);
+
+    $this->getJson('/api/v1/products')
+        ->assertOk()
+        ->assertJsonPath('data.0.preturi.*.pret', ['10.0000'])
+        ->assertJsonPath('data.1.preturi.*.pret', ['20.0000']);
+})->with(['clasa', 'grupa', 'art']);
+
+test('does not list inactive products', function () {
+    Sanctum::actingAs(User::factory()->create());
+
+    $active = Product::factory()->create();
+    Product::factory()->inactive()->create();
+
+    $this->getJson('/api/v1/products')
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.idprod', $active->idprod);
+});
+
+test('paginates by product, not by price', function () {
+    Sanctum::actingAs(User::factory()->create());
+
+    $products = Product::factory()->count(3)->create();
+    $products->each(fn (Product $product) => ProductPrice::factory()->count(2)->forProduct($product)->create());
+
+    $this->getJson('/api/v1/products?per_page=2&page=2')
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.idprod', $products[2]->idprod)
+        ->assertJsonCount(2, 'data.0.preturi')
+        ->assertJsonPath('meta.total', 3)
+        ->assertJsonPath('meta.last_page', 2);
+});
+
+test('keeps per_page between 1 and 500', function (string $query, int $applied) {
+    Sanctum::actingAs(User::factory()->create());
+
+    $this->getJson("/api/v1/products{$query}")
+        ->assertOk()
+        ->assertJsonPath('meta.per_page', $applied);
+})->with([
+    'default' => ['', 15],
+    'maximum' => ['?per_page=500', 500],
+    'above the maximum' => ['?per_page=501', 500],
+    'zero' => ['?per_page=0', 1],
+    'not a number' => ['?per_page=abc', 1],
+]);
+
+test('filters products by class or group', function (string $filter) {
+    Sanctum::actingAs(User::factory()->create());
+
+    $category = Category::factory()->create(['den' => 'INGHETATA']);
+    $subcategory = Subcategory::factory()->create(['den' => 'BIO NATURAL']);
+    $match = Product::factory()->create(['clasa' => 'INGHETATA', 'grupa' => 'BIO NATURAL']);
+    Product::factory()->create(['clasa' => 'BAUTURI', 'grupa' => 'VIN']);
+
+    $value = [
+        'idclasa' => $category->idclasa,
+        'idgrupa' => $subcategory->idgrupa,
+        'clasa' => 'INGHETATA',
+        'grupa' => 'BIO NATURAL',
+    ][$filter];
+
+    $this->getJson('/api/v1/products?'.http_build_query([$filter => $value]))
+        ->assertOk()
+        ->assertJsonPath('data.*.idprod', [$match->idprod]);
+})->with(['idclasa', 'idgrupa', 'clasa', 'grupa']);
+
+test('combined filters only list products matching all of them', function () {
+    Sanctum::actingAs(User::factory()->create());
+
+    $category = Category::factory()->create(['den' => 'CLASA A']);
+    $match = Product::factory()->create(['clasa' => 'CLASA A', 'grupa' => 'GRUPA A']);
+    Product::factory()->create(['clasa' => 'CLASA A', 'grupa' => 'GRUPA B']);
+    Product::factory()->create(['clasa' => 'CLASA B', 'grupa' => 'GRUPA A']);
+
+    $this->getJson("/api/v1/products?idclasa={$category->idclasa}&grupa=GRUPA%20A")
+        ->assertOk()
+        ->assertJsonPath('data.*.idprod', [$match->idprod]);
+});
+
+test('an unknown class or group lists no products', function (string $query) {
+    Sanctum::actingAs(User::factory()->create());
+
+    Product::factory()->create();
+
+    $this->getJson("/api/v1/products?{$query}")
+        ->assertOk()
+        ->assertJsonPath('data', []);
+})->with(['idclasa=999999', 'idgrupa=999999', 'clasa=0', 'grupa=0']);
+
+test('pagination counts only filtered products and keeps the filter in its links', function () {
+    Sanctum::actingAs(User::factory()->create());
+
+    Product::factory()->count(2)->create(['clasa' => 'CLASA A']);
+    Product::factory()->create(['clasa' => 'CLASA B']);
+
+    $response = $this->getJson('/api/v1/products?clasa=CLASA%20A&per_page=1')
+        ->assertOk()
+        ->assertJsonPath('meta.total', 2);
+
+    parse_str(parse_url($response->json('links.next'), PHP_URL_QUERY), $next);
+
+    expect($next)->toMatchArray(['clasa' => 'CLASA A', 'per_page' => '1', 'page' => '2']);
+});
+
+test('rejects invalid filters', function (string $filter, string $value) {
+    Sanctum::actingAs(User::factory()->create());
+
+    $this->getJson('/api/v1/products?'.http_build_query([$filter => $value]))
+        ->assertUnprocessable()
+        ->assertOnlyJsonValidationErrors($filter);
+})->with([
+    'class id not a number' => ['idclasa', 'abc'],
+    'class id too long' => ['idclasa', '1000000000000000000'],
+    'group id not a number' => ['idgrupa', 'abc'],
+    'group id too long' => ['idgrupa', '1000000000000000000'],
+    'class name too long' => ['clasa', str_repeat('A', 31)],
+    'group name too long' => ['grupa', str_repeat('A', 21)],
+    'empty class id' => ['idclasa', ''],
+    'empty class name' => ['clasa', ''],
+]);
+
+test('showing a product returns 401 without a token', function () {
+    $this->getJson('/api/v1/products/1')->assertUnauthorized();
+});
+
+test('shows a single product with its prices', function () {
+    Sanctum::actingAs(User::factory()->create());
+
+    [$other, $product] = Product::factory()->count(2)->create();
+    ProductPrice::factory()->forProduct($other)->create(['pret' => 10]);
+    ProductPrice::factory()->forProduct($product)->create(['pret' => 20]);
+
+    $this->getJson("/api/v1/products/{$product->idprod}")
+        ->assertOk()
+        ->assertJsonPath('data.idprod', $product->idprod)
+        ->assertJsonPath('data.art', $product->art)
+        ->assertJsonPath('data.preturi.*.pret', ['20.0000']);
+});
+
+test('showing an inactive product returns 404', function () {
+    Sanctum::actingAs(User::factory()->create());
+
+    $product = Product::factory()->inactive()->create();
+
+    $this->getJson("/api/v1/products/{$product->idprod}")->assertNotFound();
+});
+
+test('showing an unknown or malformed product id returns 404', function (string $id) {
+    Sanctum::actingAs(User::factory()->create());
+
+    $this->getJson("/api/v1/products/{$id}")->assertNotFound();
+})->with([
+    'unknown' => '999999',
+    'not a number' => 'abc',
+    'too long' => '1000000000000000000',
+]);
