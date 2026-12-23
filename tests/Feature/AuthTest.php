@@ -124,6 +124,28 @@ test('a token older than the configured lifetime is rejected', function () {
     $this->withToken($token)->getJson('/api/v1/auth/me')->assertUnauthorized();
 });
 
+test('records when a token was last used at most once every 5 minutes', function () {
+    $this->freezeSecond();
+    $user = User::factory()->create();
+    $token = $user->createToken('tests')->plainTextToken;
+    $firstUse = now();
+
+    $request = function () use ($token) {
+        $this->app['auth']->forgetGuards();
+        $this->withToken($token)->getJson('/api/v1/auth/me')->assertOk();
+
+        return PersonalAccessToken::sole()->last_used_at->toDateTimeString();
+    };
+
+    expect($request())->toBe($firstUse->toDateTimeString());
+
+    $this->travel(4)->minutes();
+    expect($request())->toBe($firstUse->toDateTimeString());
+
+    $this->travel(2)->minutes();
+    expect($request())->toBe(now()->toDateTimeString());
+});
+
 test('api responses carry security headers', function () {
     $this->getJson('/api/v1/auth/me')
         ->assertHeader('X-Content-Type-Options', 'nosniff')

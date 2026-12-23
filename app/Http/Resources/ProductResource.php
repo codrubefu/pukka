@@ -49,7 +49,7 @@ class ProductResource extends JsonResource
             'tip' => $this->tip,
             'activ' => $this->activ,
             'webdesc' => $this->webdesc,
-            'stoc' => $this->stock->disponibil ?? '0.000',
+            'stoc' => $this->stoc ?? '0.000',
             'preturi' => ProductPriceResource::collection($this->whenLoaded('prices')),
         ];
     }

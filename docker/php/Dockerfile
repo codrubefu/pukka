@@ -17,7 +17,10 @@ RUN apt-get update \
         > /etc/apt/sources.list.d/mssql-release.list \
     && apt-get update \
     && apt-get install -y --no-install-recommends msodbcsql18 mssql-tools18 \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    # Reuse SQL Server connections between requests (each new one costs several round trips)
+    && sed -i '/^Driver=/a CPTimeout=120' /etc/odbcinst.ini \
+    && printf '\n[ODBC]\nPooling=Yes\n' >> /etc/odbcinst.ini
 
 ENV PATH="${PATH}:/opt/mssql-tools18/bin"
 

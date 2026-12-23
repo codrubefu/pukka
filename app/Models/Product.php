@@ -9,7 +9,6 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
-use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Query\JoinClause;
 
 /**
@@ -42,21 +41,6 @@ class Product extends Model
     }
 
     /**
-     * Stock in the configured warehouse, linked like the prices.
-     *
-     * @return HasOne<ProductStock, $this>
-     */
-    public function stock(): HasOne
-    {
-        return $this->hasOne(ProductStock::class, 'dbo.genprod.idprod', 'idprod')
-            ->join('dbo.genprod', fn (JoinClause $join) => $join
-                ->on('dbo.genprod.clasa', '=', 'dbo.detprod.clasa')
-                ->on('dbo.genprod.grupa', '=', 'dbo.detprod.grupa')
-                ->on('dbo.genprod.art', '=', 'dbo.detprod.art'))
-            ->where('dbo.detprod.gest', config('erp.stock_gest'));
-    }
-
-    /**
      * @param  Builder<Product>  $query
      */
     #[Scope]
@@ -66,21 +50,41 @@ class Product extends Model
     }
 
     /**
-     * Products with more than 1 available in the configured warehouse. Does not
-     * use whereHas('stock'): that relation joins dbo.genprod again, which would
-     * hide the outer product from the subquery.
+     * Products with more than 1 available in the configured warehouse.
      *
      * @param  Builder<Product>  $query
      */
     #[Scope]
     protected function inStock(Builder $query): void
     {
-        $query->whereExists(ProductStock::query()
+        $query->whereExists($this->warehouseStock()->where('dbo.detprod.disponibil', '>', 1));
+    }
+
+    /**
+     * Adds the available stock as "stoc", in the same query to save a round trip.
+     * It is null for a product without a row in the configured warehouse.
+     *
+     * @param  Builder<Product>  $query
+     */
+    #[Scope]
+    protected function withStock(Builder $query): void
+    {
+        $query->addSelect(['stoc' => $this->warehouseStock()->select('dbo.detprod.disponibil')->limit(1)]);
+    }
+
+    /**
+     * Stock rows in the configured warehouse of the product in the outer query,
+     * linked by clasa + grupa + art like the prices.
+     *
+     * @return Builder<ProductStock>
+     */
+    private function warehouseStock(): Builder
+    {
+        return ProductStock::query()
             ->whereColumn('dbo.detprod.clasa', 'dbo.genprod.clasa')
             ->whereColumn('dbo.detprod.grupa', 'dbo.genprod.grupa')
             ->whereColumn('dbo.detprod.art', 'dbo.genprod.art')
-            ->where('dbo.detprod.gest', config('erp.stock_gest'))
-            ->where('dbo.detprod.disponibil', '>', 1));
+            ->where('dbo.detprod.gest', config('erp.stock_gest'));
     }
 
     /**
@@ -102,6 +106,7 @@ class Product extends Model
             'tip' => RightTrimmed::class,
             'activ' => 'boolean',
             'webdesc' => RightTrimmed::class,
+            'stoc' => 'decimal:3',
         ];
     }
 }

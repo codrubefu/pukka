@@ -22,14 +22,11 @@ class ProductStock extends Model
     public $timestamps = false;
 
     /**
-     * "idprod" is not a column of this table; Product::stock() joins it in.
-     *
      * @return array<string, string>
      */
     protected function casts(): array
     {
         return [
-            'idprod' => 'integer',
             'disponibil' => 'decimal:3',
         ];
     }

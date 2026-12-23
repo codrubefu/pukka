@@ -120,6 +120,8 @@ return [
             // Connection is always encrypted; only trust a self-signed cert in dev.
             'encrypt' => filter_var(env('DB_ENCRYPT', true), FILTER_VALIDATE_BOOL) ? 'yes' : 'no',
             'trust_server_certificate' => filter_var(env('DB_TRUST_SERVER_CERTIFICATE', false), FILTER_VALIDATE_BOOL) ? 'yes' : 'no',
+            // MARS slows down large results over the network. Nothing here reads two results at once.
+            'multiple_active_result_sets' => false,
         ],
 
         // Same server/database, but with an account allowed to run DDL.

@@ -8,6 +8,10 @@ use App\Models\Category;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Http\Resources\Json\JsonResource;
+use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Pagination\Paginator;
+use Illuminate\Support\Facades\Cache;
 use OpenApi\Attributes as OA;
 
 class CategoryController extends Controller
@@ -15,6 +19,9 @@ class CategoryController extends Controller
     private const DEFAULT_PER_PAGE = 15;
 
     private const MAX_PER_PAGE = 100;
+
+    /** Fresh for 5 minutes, then served stale for up to 5 more while it is refreshed. */
+    private const CACHE_SECONDS = [300, 600];
 
     #[OA\Get(
         path: '/api/v1/categories',
@@ -38,6 +45,27 @@ class CategoryController extends Controller
     {
         $perPage = min(max((int) $request->query('per_page', self::DEFAULT_PER_PAGE), 1), self::MAX_PER_PAGE);
 
+        $page = Paginator::resolveCurrentPage();
+
+        $categories = Cache::flexible('categories', self::CACHE_SECONDS, fn (): array => $this->activeCategories());
+
+        return JsonResource::collection((new LengthAwarePaginator(
+            array_slice($categories, ($page - 1) * $perPage, $perPage),
+            count($categories),
+            $perPage,
+            $page,
+            ['path' => Paginator::resolveCurrentPath()],
+        ))->withQueryString());
+    }
+
+    /**
+     * All active categories as CategoryResource output. Plain arrays, because the
+     * cache does not unserialize objects (see "serializable_classes").
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function activeCategories(): array
+    {
         $categories = Category::query()
             ->select(['idclasa', 'den'])
             ->active()
@@ -48,9 +76,8 @@ class CategoryController extends Controller
                 ->orderBy('dbo.grpprod.idgrupa')])
             ->orderBy('den')
             ->orderBy('idclasa')
-            ->paginate($perPage)
-            ->withQueryString();
+            ->get();
 
-        return CategoryResource::collection($categories);
+        return json_decode(CategoryResource::collection($categories)->toJson(), true);
     }
 }

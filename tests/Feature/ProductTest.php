@@ -350,6 +350,40 @@ test('pagination counts only filtered products and keeps the filter in its links
     expect($next)->toMatchArray(['clasa' => 'CLASA A', 'per_page' => '1', 'page' => '2']);
 });
 
+test('caches the total of each filter for a minute but lists products live', function () {
+    Sanctum::actingAs(User::factory()->create());
+
+    Product::factory()->create(['clasa' => 'CLASA A']);
+    Product::factory()->create(['clasa' => 'CLASA B']);
+    $this->getJson('/api/v1/products')->assertJsonPath('meta.total', 2);
+    $this->getJson('/api/v1/products?clasa=CLASA%20A')->assertJsonPath('meta.total', 1);
+
+    Product::factory()->create(['clasa' => 'CLASA A']);
+
+    $this->getJson('/api/v1/products?clasa=CLASA%20A')
+        ->assertOk()
+        ->assertJsonCount(2, 'data')
+        ->assertJsonPath('meta.total', 1);
+
+    $this->travel(61)->seconds();
+
+    $this->getJson('/api/v1/products?clasa=CLASA%20A')->assertJsonPath('meta.total', 2);
+});
+
+test('pages through only the products in stock', function () {
+    Sanctum::actingAs(User::factory()->create());
+
+    [$first, $withoutStock, $second] = Product::factory()->count(3)->create();
+    ProductStock::factory()->forProduct($first)->create(['stoc' => 5]);
+    ProductStock::factory()->forProduct($second)->create(['stoc' => 7]);
+
+    $this->getJson('/api/v1/products?stoc=1&per_page=1&page=2')
+        ->assertOk()
+        ->assertJsonPath('data.*.idprod', [$second->idprod])
+        ->assertJsonPath('data.0.stoc', '7.000')
+        ->assertJsonPath('meta.total', 2);
+});
+
 test('rejects invalid filters', function (string $filter, string $value) {
     Sanctum::actingAs(User::factory()->create());
 

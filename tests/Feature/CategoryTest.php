@@ -120,3 +120,17 @@ test('keeps per_page between 1 and 100', function (string $requested, int $appli
     'zero' => ['0', 1],
     'not a number' => ['abc', 1],
 ]);
+
+test('serves categories from the cache for at most 10 minutes', function () {
+    Sanctum::actingAs(User::factory()->create());
+
+    Category::factory()->create(['den' => 'A']);
+    $this->getJson('/api/v1/categories')->assertJsonPath('data.*.den', ['A']);
+
+    Category::factory()->create(['den' => 'B']);
+    $this->getJson('/api/v1/categories')->assertOk()->assertJsonPath('data.*.den', ['A']);
+
+    $this->travel(601)->seconds();
+
+    $this->getJson('/api/v1/categories')->assertOk()->assertJsonPath('data.*.den', ['A', 'B']);
+});

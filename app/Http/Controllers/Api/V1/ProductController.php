@@ -11,8 +11,10 @@ use App\Models\Product;
 use App\Models\Subcategory;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\HasMany;
-use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Pagination\Paginator;
+use Illuminate\Support\Facades\Cache;
 use OpenApi\Attributes as OA;
 
 class ProductController extends Controller
@@ -21,6 +23,9 @@ class ProductController extends Controller
 
     /** Higher than for other lists, so the whole catalogue can be exported within the rate limit. */
     private const MAX_PER_PAGE = 500;
+
+    /** Only the total is cached; products, stock and prices are always read live. */
+    private const TOTAL_CACHE_SECONDS = 60;
 
     #[OA\Get(
         path: '/api/v1/products',
@@ -51,17 +56,34 @@ class ProductController extends Controller
     {
         $perPage = min(max((int) $request->query('per_page', self::DEFAULT_PER_PAGE), 1), self::MAX_PER_PAGE);
 
-        $products = $this->activeProducts()
+        $page = Paginator::resolveCurrentPage();
+
+        $matching = Product::query()
+            ->active()
             ->when($request->has('idclasa'), fn (Builder $query) => $query
                 ->whereIn('clasa', Category::query()->select('den')->whereKey($request->validated('idclasa'))))
             ->when($request->has('idgrupa'), fn (Builder $query) => $query
                 ->whereIn('grupa', Subcategory::query()->select('den')->whereKey($request->validated('idgrupa'))))
             ->when($request->has('clasa'), fn (Builder $query) => $query->where('clasa', $request->validated('clasa')))
             ->when($request->has('grupa'), fn (Builder $query) => $query->where('grupa', $request->validated('grupa')))
-            ->when($request->boolean('stoc'), fn (Builder $query) => $query->inStock())
-            ->orderBy('idprod')
-            ->paginate($perPage)
-            ->withQueryString();
+            ->when($request->boolean('stoc'), fn (Builder $query) => $query->inStock());
+
+        $total = Cache::remember(
+            'products.total.'.hash('xxh128', serialize([$request->validated(), config('erp.stock_gest')])),
+            self::TOTAL_CACHE_SECONDS,
+            fn (): int => $matching->count(),
+        );
+
+        // Pick the ids of the page first, so the wide rows are read only for those products.
+        $pageIds = $matching->clone()->select('idprod')->orderBy('idprod')->forPage($page, $perPage);
+
+        $products = (new LengthAwarePaginator(
+            $this->activeProducts()->whereIn('idprod', $pageIds)->orderBy('idprod')->get(),
+            $total,
+            $perPage,
+            $page,
+            ['path' => Paginator::resolveCurrentPath()],
+        ))->withQueryString();
 
         return ProductResource::collection($products);
     }
@@ -106,10 +128,7 @@ class ProductController extends Controller
         return new ProductStockResource(Product::query()
             ->select('idprod')
             ->active()
-            ->with([
-                'stock' => fn (HasOne $query) => $query
-                    ->select(['dbo.genprod.idprod', 'dbo.detprod.iddetprod', 'dbo.detprod.disponibil']),
-            ])
+            ->withStock()
             ->findOrFail($product));
     }
 
@@ -121,14 +140,16 @@ class ProductController extends Controller
     private function activeProducts(): Builder
     {
         return Product::query()
-            ->select([
-                'idprod', 'clasa', 'grupa', 'art', 'desc1', 'desc2', 'um', 'upc',
-                'tax1', 'tax2', 'valuta', 'tip', 'activ', 'webdesc',
-            ])
+            ->select(['idprod', 'tax1', 'tax2', 'activ'])
+            // The ERP pads these with spaces ("webdesc" up to 500 characters), most of the data
+            // on a large page. Trim them in SQL Server instead of sending the padding.
+            ->selectRaw(implode(', ', array_map(
+                fn (string $column): string => "rtrim([{$column}]) as [{$column}]",
+                ['clasa', 'grupa', 'art', 'desc1', 'desc2', 'um', 'upc', 'valuta', 'tip', 'webdesc'],
+            )))
+            ->withStock()
             ->active()
             ->with([
-                'stock' => fn (HasOne $query) => $query
-                    ->select(['dbo.genprod.idprod', 'dbo.detprod.iddetprod', 'dbo.detprod.disponibil']),
                 'prices' => fn (HasMany $query) => $query
                     ->select([
                         'dbo.genprod.idprod', 'dbo.pret.idpret', 'dbo.pret.pret', 'dbo.pret.pretdesc',

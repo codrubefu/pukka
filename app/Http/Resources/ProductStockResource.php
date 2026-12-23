@@ -26,7 +26,7 @@ class ProductStockResource extends JsonResource
     public function toArray(Request $request): array
     {
         return [
-            'stoc' => $this->stock->disponibil ?? '0.000',
+            'stoc' => $this->stoc ?? '0.000',
         ];
     }
 }
