@@ -55,6 +55,6 @@ class AppServiceProvider extends ServiceProvider
             ->by($request->user()?->getAuthIdentifier() ?: $request->ip()));
 
         RateLimiter::for('login', fn (Request $request) => Limit::perMinute(5)
-            ->by(mb_strtolower((string) $request->input('email')).'|'.$request->ip()));
+            ->by(mb_strtolower((string) $request->input('name')).'|'.$request->ip()));
     }
 }

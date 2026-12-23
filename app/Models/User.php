@@ -17,8 +17,6 @@ class User extends Authenticatable
     /** @use HasFactory<UserFactory> */
     use HasApiTokens, HasFactory, UsesAppSchema;
 
-    protected $table = 'api_users';
-
     /**
      * The API is token-based only; there is no remember-me cookie.
      */

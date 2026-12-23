@@ -32,13 +32,13 @@ Open the Swagger UI at http://localhost:8080/api/documentation.
 | `DB_HOST`, `DB_PORT`, `DB_DATABASE` | The existing SQL Server. If the hostname does not resolve inside Docker, use the IP. |
 | `DB_USERNAME`, `DB_PASSWORD` | App account with **least privilege** (`SELECT/INSERT/UPDATE/DELETE`). Never `sa`. |
 | `DB_MIGRATE_USERNAME`, `DB_MIGRATE_PASSWORD` | Account with DDL rights, used only for migrations (`--database=sqlsrv_migrate`). Empty means the app account is used. |
-| `DB_APP_SCHEMA` | Schema that holds every table this API creates (default `api`). |
+| `DB_APP_SCHEMA` | Schema that holds every table this API creates (default `dbo`). |
 | `DB_ENCRYPT` | Always `true`. |
 | `DB_TRUST_SERVER_CERTIFICATE` | Set it to `true` only for a self-signed certificate in dev. |
 
 ### How the existing database is protected
 
-- Migrations create **only new tables**, all inside the `api` schema: `api.api_users`, `api.personal_access_tokens`, `api.cache`, `api.jobs`, `api.products`, `api.migrations`, and so on. The schema is created automatically on the first migration. Existing tables are never created or altered.
+- Migrations create **only new tables**, all inside the `dbo` schema and prefixed with `api_`: `dbo.api_users`, `dbo.api_personal_access_tokens`, `dbo.api_cache`, `dbo.api_jobs`, `dbo.api_migrations`, and so on. If `DB_APP_SCHEMA` names another schema, it is created automatically on the first migration. Existing tables are never created or altered.
 - `db:wipe`, `migrate:fresh`, `migrate:refresh` and `migrate:reset` are **disabled** outside the `testing` environment, because on SQL Server `db:wipe` drops *every* table in the database. See `app/Providers/AppServiceProvider.php`.
 - Tests refuse to run unless they target `sqlserver-test/api_test`. See `tests/RefreshTestDatabase.php`.
 
@@ -56,7 +56,7 @@ class Customer extends Model
 }
 ```
 
-Then add a Form Request, an API Resource and a controller, following the `Product` example, plus `#[OA\...]` attributes for Swagger.
+Then add a Form Request, an API Resource and a controller, plus `#[OA\...]` attributes for Swagger.
 
 ## API
 
@@ -64,17 +64,19 @@ All endpoints are under `/api/v1`. Everything except `login` requires `Authoriza
 
 | Method | Path | Description |
 |---|---|---|
-| POST | `/auth/login` | Get a token (5/min per email + IP) |
+| POST | `/auth/login` | Get a token with `name` + `password` (5/min per name + IP) |
 | GET | `/auth/me` | Current user |
 | POST | `/auth/logout` | Revoke the current token |
-| GET | `/products?q=&sort=-price&per_page=15` | List (paginated, `per_page` ≤ 100, sort whitelist) |
-| POST | `/products` | Create |
-| GET/PUT/DELETE | `/products/{id}` | Show / update (partial) / delete |
+| GET | `/categories?per_page=15&page=1` | Active categories with their active subcategories (paginated, `per_page` ≤ 100) |
+| GET | `/products?per_page=15&page=1` | Active products with all their prices (paginated, `per_page` ≤ 500) |
+| GET | `/products/{idprod}` | One active product with all its prices (404 if it is inactive or does not exist) |
 
-**Creating users:** there is no registration endpoint. Accounts are created only from the command line; the password is prompted for:
+`/products` accepts these optional filters, combined with AND: `idclasa` and `idgrupa` (ids from `/categories`), `clasa` and `grupa` (exact names, case-insensitive). An unknown value returns an empty list; an invalid or empty one returns 422.
+
+**Creating users:** there is no registration endpoint. Accounts are created only from the command line. The command asks for the name (unique, used to log in), e-mail and password, and suggests a generated password (press Enter to use it):
 
 ```bash
-docker compose exec app php artisan user:create --name="Ana Popescu" --email=ana@example.com
+docker compose exec app php artisan user:create
 ```
 
 **Trying it in Swagger:** call `POST /auth/login`, copy `access_token`, click **Authorize** and paste the token.
@@ -84,9 +86,9 @@ docker compose exec app php artisan user:create --name="Ana Popescu" --email=ana
 - Sanctum personal access tokens only (no cookies/sessions). Tokens expire after `SANCTUM_TOKEN_EXPIRATION` minutes (default 480). Expired tokens are pruned daily by the scheduler.
 - Passwords: at least 12 characters with letters and numbers, checked against HaveIBeenPwned (outside tests). Hashed with bcrypt.
 - No public registration: users are created only with `php artisan user:create`.
-- Login gives the same error and the same timing whether or not the email exists.
+- Login gives the same error and the same timing whether or not the name exists.
 - Rate limits: API 60/min per user, login 5/min.
-- Form Requests on every input, explicit `$fillable`, API Resources on every response (no password hashes leak), SQL only through bindings, sort columns whitelisted, LIKE wildcards escaped.
+- Form Requests on every input, explicit `$fillable`, API Resources on every response (no password hashes leak), SQL only through bindings.
 - JSON errors only on `api/*`. Security headers (`nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, HSTS over HTTPS).
 - CORS: exact origins from `CORS_ALLOWED_ORIGINS`, never `*`.
 - Swagger UI is served only when `API_DOCS_ENABLED=true`. **Keep it `false` in production.**

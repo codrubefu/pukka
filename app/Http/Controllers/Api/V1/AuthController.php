@@ -25,7 +25,7 @@ use OpenApi\Attributes as OA;
 class AuthController extends Controller
 {
     /**
-     * Bcrypt hash of a random string. Checked when the e-mail does not exist so
+     * Bcrypt hash of a random string. Checked when the name does not exist so
      * the response time does not reveal which accounts exist.
      */
     private const DUMMY_HASH = '$2y$12$CLbtUm1VLBd2dxzzznrxV.MPzG5dJUVuCfenhcSKrD1jGDgNHDwCG';
@@ -43,14 +43,14 @@ class AuthController extends Controller
     )]
     public function login(LoginRequest $request): JsonResponse
     {
-        $user = User::where('email', $request->validated('email'))->first();
+        $user = User::where('name', $request->validated('name'))->first();
 
         // Always run one hash check, whether or not the user exists.
         $valid = Hash::check($request->validated('password'), $user?->password ?? self::DUMMY_HASH);
 
         if (! $user || ! $valid) {
             throw ValidationException::withMessages([
-                'email' => [__('auth.failed')],
+                'name' => [__('auth.failed')],
             ]);
         }
 

@@ -9,14 +9,21 @@ use OpenApi\Attributes as OA;
 #[OA\Schema(
     schema: 'Product',
     properties: [
-        new OA\Property(property: 'id', type: 'integer', example: 1),
-        new OA\Property(property: 'name', type: 'string', example: 'Laptop Pro 14'),
-        new OA\Property(property: 'sku', type: 'string', example: 'LAP-0014'),
-        new OA\Property(property: 'description', type: 'string', nullable: true),
-        new OA\Property(property: 'price', type: 'string', example: '4999.90', description: 'Decimal as string'),
-        new OA\Property(property: 'stock', type: 'integer', example: 12),
-        new OA\Property(property: 'created_at', type: 'string', format: 'date-time'),
-        new OA\Property(property: 'updated_at', type: 'string', format: 'date-time'),
+        new OA\Property(property: 'idprod', type: 'integer', example: 92964),
+        new OA\Property(property: 'clasa', type: 'string', example: 'INGHETATA', nullable: true),
+        new OA\Property(property: 'grupa', type: 'string', example: 'BIO NATURAL', nullable: true),
+        new OA\Property(property: 'art', type: 'string', example: 'ING MATCHA BIO VEGAN120ML', nullable: true),
+        new OA\Property(property: 'desc1', type: 'string', example: 'ING MATCHA BIO VEGAN120ML', nullable: true),
+        new OA\Property(property: 'desc2', type: 'string', example: '', nullable: true),
+        new OA\Property(property: 'um', type: 'string', example: 'BUC', nullable: true),
+        new OA\Property(property: 'upc', type: 'string', nullable: true),
+        new OA\Property(property: 'tax1', type: 'string', example: '0.0000', description: 'Decimal as string', nullable: true),
+        new OA\Property(property: 'tax2', type: 'string', example: '0.1100', description: 'Decimal as string', nullable: true),
+        new OA\Property(property: 'valuta', type: 'string', example: 'RON', nullable: true),
+        new OA\Property(property: 'tip', type: 'string', example: 'Produs Finit', nullable: true),
+        new OA\Property(property: 'activ', type: 'boolean', example: true),
+        new OA\Property(property: 'webdesc', type: 'string', nullable: true),
+        new OA\Property(property: 'preturi', type: 'array', items: new OA\Items(ref: '#/components/schemas/ProductPrice')),
     ],
 )]
 class ProductResource extends JsonResource
@@ -27,14 +34,21 @@ class ProductResource extends JsonResource
     public function toArray(Request $request): array
     {
         return [
-            'id' => $this->id,
-            'name' => $this->name,
-            'sku' => $this->sku,
-            'description' => $this->description,
-            'price' => $this->price,
-            'stock' => $this->stock,
-            'created_at' => $this->created_at?->toIso8601String(),
-            'updated_at' => $this->updated_at?->toIso8601String(),
+            'idprod' => $this->idprod,
+            'clasa' => $this->clasa,
+            'grupa' => $this->grupa,
+            'art' => $this->art,
+            'desc1' => $this->desc1,
+            'desc2' => $this->desc2,
+            'um' => $this->um,
+            'upc' => $this->upc,
+            'tax1' => $this->tax1,
+            'tax2' => $this->tax2,
+            'valuta' => $this->valuta,
+            'tip' => $this->tip,
+            'activ' => $this->activ,
+            'webdesc' => $this->webdesc,
+            'preturi' => ProductPriceResource::collection($this->whenLoaded('prices')),
         ];
     }
 }

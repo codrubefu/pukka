@@ -9,7 +9,7 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create(AppSchema::table('api_users'), function (Blueprint $table) {
+        Schema::create(AppSchema::table('users'), function (Blueprint $table) {
             $table->id();
             $table->string('name');
             $table->string('email')->unique();
@@ -21,6 +21,6 @@ return new class extends Migration
 
     public function down(): void
     {
-        Schema::dropIfExists(AppSchema::table('api_users'));
+        Schema::dropIfExists(AppSchema::table('users'));
     }
 };

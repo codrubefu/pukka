@@ -21,10 +21,10 @@ return [
 
     /*
     | Schema in the existing SQL Server database that holds every table this
-    | API creates (users, tokens, cache, jobs, products...). Existing tables
-    | in other schemas are never created/altered by migrations.
+    | API creates (users, tokens, cache, jobs...), prefixed with "api_". Existing
+    | tables are never created/altered by migrations.
     */
-    'app_schema' => env('DB_APP_SCHEMA', 'api'),
+    'app_schema' => env('DB_APP_SCHEMA', 'dbo'),
 
     /*
     |--------------------------------------------------------------------------
@@ -129,8 +129,8 @@ return [
             'host' => env('DB_HOST', 'localhost'),
             'port' => env('DB_PORT', '1433'),
             'database' => env('DB_DATABASE', 'laravel'),
-            'username' => env('DB_MIGRATE_USERNAME', env('DB_USERNAME', 'root')),
-            'password' => env('DB_MIGRATE_PASSWORD', env('DB_PASSWORD', '')),
+            'username' => env('DB_MIGRATE_USERNAME') ?: env('DB_USERNAME', 'root'),
+            'password' => env('DB_MIGRATE_PASSWORD') ?: env('DB_PASSWORD', ''),
             'charset' => env('DB_CHARSET', 'utf8'),
             'prefix' => '',
             'prefix_indexes' => true,
@@ -152,7 +152,7 @@ return [
     */
 
     'migrations' => [
-        'table' => env('DB_APP_SCHEMA', 'api').'.migrations',
+        'table' => env('DB_APP_SCHEMA', 'dbo').'.api_migrations',
         'update_date_on_publish' => true,
     ],
 
