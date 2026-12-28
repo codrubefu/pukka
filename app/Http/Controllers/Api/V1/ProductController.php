@@ -145,7 +145,7 @@ class ProductController extends Controller
             // on a large page. Trim them in SQL Server instead of sending the padding.
             ->selectRaw(implode(', ', array_map(
                 fn (string $column): string => "rtrim([{$column}]) as [{$column}]",
-                ['clasa', 'grupa', 'art', 'desc1', 'desc2', 'um', 'upc', 'valuta', 'tip', 'webdesc'],
+                ['clasa', 'grupa', 'art', 'desc1', 'desc2', 'um', 'valuta', 'tip', 'webdesc'],
             )))
             ->withStock()
             ->active()

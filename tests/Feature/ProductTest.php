@@ -139,8 +139,7 @@ test('lists a product with all its prices and without char padding', function ()
         'desc1' => 'Inghetata tiramisu',
         'desc2' => '',
         'um' => 'BUC',
-        'upc' => null,
-        'ean' => ['8003938009420'],
+        'upc' => ['8003938009420'],
         'tax1' => '0.0000',
         'tax2' => '0.1100',
         'valuta' => 'RON',
@@ -191,7 +190,7 @@ test('lists all EAN codes of a product, with those marked internal last', functi
 
     $this->getJson('/api/v1/products')
         ->assertOk()
-        ->assertJsonPath('data.0.ean', ['4001638581165', '4001638581158', '4025089004240']);
+        ->assertJsonPath('data.0.upc', ['4001638581165', '4001638581158', '4025089004240']);
 });
 
 test('lists a repeated EAN code once', function () {
@@ -202,7 +201,7 @@ test('lists a repeated EAN code once', function () {
 
     $this->getJson('/api/v1/products')
         ->assertOk()
-        ->assertJsonPath('data.0.ean', ['4001638581158']);
+        ->assertJsonPath('data.0.upc', ['4001638581158']);
 });
 
 test('lists only codes in an EAN format', function (?string $code, array $expected) {
@@ -213,7 +212,7 @@ test('lists only codes in an EAN format', function (?string $code, array $expect
 
     $this->getJson('/api/v1/products')
         ->assertOk()
-        ->assertJsonPath('data.0.ean', $expected);
+        ->assertJsonPath('data.0.upc', $expected);
 })->with([
     '8 digits' => ['42516194', ['42516194']],
     '12 digits with a leading zero' => ['040094909223', ['040094909223']],
@@ -233,7 +232,7 @@ test('lists a product without codes with an empty EAN list', function () {
 
     $this->getJson('/api/v1/products')
         ->assertOk()
-        ->assertJsonPath('data.0.ean', []);
+        ->assertJsonPath('data.0.upc', []);
 });
 
 test('keeps EAN codes apart for products that differ only by one key column', function (string $column) {
@@ -247,8 +246,8 @@ test('keeps EAN codes apart for products that differ only by one key column', fu
 
     $this->getJson('/api/v1/products')
         ->assertOk()
-        ->assertJsonPath('data.0.ean', ['4001638581158'])
-        ->assertJsonPath('data.1.ean', ['4001638581165']);
+        ->assertJsonPath('data.0.upc', ['4001638581158'])
+        ->assertJsonPath('data.1.upc', ['4001638581165']);
 })->with(['clasa', 'grupa', 'art']);
 
 test('lists only the stock of the configured warehouse', function () {
@@ -509,7 +508,7 @@ test('shows a single product with its prices, stock and EAN codes', function () 
         ->assertJsonPath('data.idprod', $product->idprod)
         ->assertJsonPath('data.art', $product->art)
         ->assertJsonPath('data.stoc', '5.000')
-        ->assertJsonPath('data.ean', ['4001638581158'])
+        ->assertJsonPath('data.upc', ['4001638581158'])
         ->assertJsonPath('data.preturi.*.pret', ['20.0000']);
 });
 

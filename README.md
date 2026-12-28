@@ -77,7 +77,7 @@ All endpoints are under `/api/v1`. Everything except `login` requires `Authoriza
 
 `stoc` is the available stock (`dbo.detprod.disponibil`) in the shop warehouse only, set by `ERP_STOCK_GEST` (default 1). Damaged and expired goods are kept in other warehouses and are not included.
 
-`ean` lists every code of the product in `dbo.upc` that has 8, 12, 13 or 14 digits, with those marked internal (`codint`) last. Shorter shop codes are left out; a product without an EAN has `[]`.
+`upc` lists every code of the product in `dbo.upc` that has 8, 12, 13 or 14 digits, with those marked internal (`codint`) last. Shorter shop codes are left out; a product without an EAN has `[]`.
 
 Two things can be slightly out of date: the `/products` total (`meta.total`, `meta.last_page`) is cached for 60 seconds, and `/categories` for up to 10 minutes. Products, stock and prices are always read live. `php artisan cache:clear` drops both, and also resets the rate limits.
 
