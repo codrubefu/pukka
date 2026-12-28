@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\CategoryController;
+use App\Http\Controllers\Api\V1\OrderController;
 use App\Http\Controllers\Api\V1\ProductController;
 use Illuminate\Support\Facades\Route;
 
@@ -19,5 +20,7 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             ->where('product', '[0-9]{1,18}')->name('products.show');
         Route::get('products/stock/{product}', [ProductController::class, 'stock'])
             ->where('product', '[0-9]{1,18}')->name('products.stock');
+
+        Route::post('orders', [OrderController::class, 'store'])->name('orders.store');
     });
 });

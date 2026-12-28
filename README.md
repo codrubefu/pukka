@@ -71,12 +71,47 @@ All endpoints are under `/api/v1`. Everything except `login` requires `Authoriza
 | GET | `/products?per_page=15&page=1` | Active products with their stock and all their prices (paginated, `per_page` ≤ 500) |
 | GET | `/products/{idprod}` | One active product with its stock and all its prices (404 if it is inactive or does not exist) |
 | GET | `/products/stock/{idprod}` | Only the stock of one active product: `{"data": {"stoc": "12.000"}}` (404 if it is inactive or does not exist) |
+| POST | `/orders` | Register the client (or find the existing one), invoice the order and take the products out of stock |
 
 `/products` accepts these optional filters, combined with AND: `idclasa` and `idgrupa` (ids from `/categories`), `clasa` and `grupa` (exact names, case-insensitive), `stoc` (`1` = only products whose `stoc` is greater than 1, `0` = all products, same as leaving it out). An unknown class or group returns an empty list; an invalid or empty one returns 422.
 
 `stoc` is the available stock (`dbo.detprod.disponibil`) in the shop warehouse only, set by `ERP_STOCK_GEST` (default 1). Damaged and expired goods are kept in other warehouses and are not included.
 
 Two things can be slightly out of date: the `/products` total (`meta.total`, `meta.last_page`) is cached for 60 seconds, and `/categories` for up to 10 minutes. Products, stock and prices are always read live. `php artisan cache:clear` drops both, and also resets the rate limits.
+
+### Orders
+
+`POST /orders` **writes to the ERP**: every new order is a real invoice (`dbo.trzfact`, series `FA`), numbered from `dbo.gest.nrf`. No cash receipt is made. Everything is written in one transaction, so a rejected order changes nothing and uses no invoice number.
+
+```json
+{
+  "nrcmd": "WEB-1001",
+  "client": {
+    "pj": false, "den": "Popescu", "prenume": "Ana", "email": "ana@example.com",
+    "adresa1": "Str. Exemplu 1", "oras": "Bucuresti", "idjudet": 2
+  },
+  "produse": [{ "idprod": 92964, "cant": 2, "pret": 18.00 }]
+}
+```
+
+- `nrcmd` is the order number in the shop. Sending it again returns the first invoice with 200 instead of 201 and changes nothing, so a failed request can be retried safely.
+- Companies (`pj: true`) are found by `cnpcui`, with or without `RO`; people by `email`. An existing client keeps the details from the ERP.
+- `pret` is the final unit price in RON, VAT included. It is **not** compared with the ERP prices.
+- Too little stock in the `ERP_STOCK_GEST` warehouse, or an unknown or inactive product, returns 422.
+- The invoice is unpaid; payments are recorded in the ERP. `ERP_ORDER_COMPID` and `ERP_INVOICE_PERSON` set the station and the issuing person written on it.
+
+Any API user can create orders.
+
+#### Order emails
+
+A new order sends two emails, both in Romanian and with the invoice attached as a PDF built from the ERP data (the seller comes from `dbo.company`):
+
+- to the client: what was ordered. It goes to `client.email` from the order, or else to the email in the ERP. Without a valid address the client gets nothing.
+- to all addresses in `ORDER_ADMIN_EMAILS` (comma separated).
+
+Sending the same `nrcmd` again sends no emails. The emails are saved in the queue (`dbo.api_jobs`) in the same transaction as the invoice, and the scheduler sends them within about a minute, with up to 5 attempts. Keep `QUEUE_CONNECTION=database`: with `sync`, a mail server error would reject the order. `MAIL_MAILER=log` only writes the emails to the log.
+
+The PDF does not replace reporting the invoice to e-Factura (ANAF).
 
 **Creating users:** there is no registration endpoint. Accounts are created only from the command line. The command asks for the name (unique, used to log in), e-mail and password, and suggests a generated password (press Enter to use it):
 
@@ -126,4 +161,4 @@ Production is not covered by the Docker dev setup. Before going live, check the 
 - Least-privilege `DB_USERNAME`; migrations run with the separate DDL account
 - `TRUSTED_PROXIES` set if the app runs behind a load balancer, and HTTPS enforced
 - `composer install --no-dev --optimize-autoloader`, then `php artisan config:cache route:cache`
-- Scheduler running (`php artisan schedule:run` every minute) to prune expired tokens
+- Scheduler running (`php artisan schedule:run` every minute) to send the order emails and prune expired tokens

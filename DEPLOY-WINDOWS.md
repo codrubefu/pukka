@@ -128,7 +128,7 @@ Verificare:
 
 ## 3. Creează contul SQL al aplicației
 
-Rulează în SSMS, cu o parolă lungă și unică. Contul poate citi doar tabelele ERP folosite de API și poate scrie doar în tabelele `api_*`.
+Rulează în SSMS, cu o parolă lungă și unică. Contul poate citi doar tabelele ERP folosite de API și poate scrie doar în tabelele `api_*` și în cele necesare pentru comenzi.
 
 ```sql
 USE master;
@@ -142,6 +142,21 @@ GRANT SELECT ON dbo.detprod  TO pukka_app;
 GRANT SELECT ON dbo.clsprod  TO pukka_app;
 GRANT SELECT ON dbo.clsgrp   TO pukka_app;
 GRANT SELECT ON dbo.grpprod  TO pukka_app;
+GRANT SELECT ON dbo.judet    TO pukka_app;
+
+-- Comenzi (POST /orders): client, factură, stoc și numărul facturii
+GRANT SELECT, INSERT          ON dbo.client     TO pukka_app;
+GRANT UPDATE (soldcurent)     ON dbo.client     TO pukka_app;
+GRANT SELECT, INSERT          ON dbo.trzfact    TO pukka_app;
+GRANT SELECT, INSERT          ON dbo.trzdetfact TO pukka_app;
+GRANT UPDATE (stoc)           ON dbo.detprod    TO pukka_app;
+GRANT SELECT                  ON dbo.stoccost   TO pukka_app;
+GRANT UPDATE (cantout, cantstoc, [data]) ON dbo.stoccost TO pukka_app;
+GRANT SELECT                  ON dbo.gest       TO pukka_app;
+GRANT UPDATE (nrf)            ON dbo.gest       TO pukka_app;
+-- Vânzătorul de pe factura PDF. Doar aceste coloane: tabela conține și parole.
+GRANT SELECT (idfirma, den, cnpcui, nrc, capitalsoc, adresa1, oras, judet, tel, email, banca1, iban1, tvainc)
+  ON dbo.company TO pukka_app;
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON dbo.api_users                  TO pukka_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON dbo.api_personal_access_tokens TO pukka_app;
@@ -150,6 +165,11 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON dbo.api_cache_locks            TO pukka_
 GRANT SELECT, INSERT, UPDATE, DELETE ON dbo.api_jobs                   TO pukka_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON dbo.api_job_batches            TO pukka_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON dbo.api_failed_jobs            TO pukka_app;
+
+-- Triggerul de audit de pe dbo.client scrie în MasterERP_Log cu drepturile contului
+USE MasterERP_Log;
+CREATE USER pukka_app FOR LOGIN pukka_app;
+GRANT INSERT ON dbo.client_audit TO pukka_app;
 ```
 
 Află portul local al SQL Server. Poate fi diferit de portul public din router:
@@ -190,11 +210,23 @@ DB_TRUST_SERVER_CERTIFICATE=true
 API_DOCS_ENABLED=false
 L5_SWAGGER_GENERATE_ALWAYS=false
 CORS_ALLOWED_ORIGINS=
+
+ORDER_ADMIN_EMAILS=admin1@domeniul-tau.ro,admin2@domeniul-tau.ro
+MAIL_MAILER=smtp
+MAIL_SCHEME=
+MAIL_HOST=mail.domeniul-tau.ro
+MAIL_PORT=587
+MAIL_USERNAME=comenzi@domeniul-tau.ro
+MAIL_PASSWORD="PAROLA_EMAIL"
+MAIL_FROM_ADDRESS=comenzi@domeniul-tau.ro
+MAIL_FROM_NAME="Numele magazinului"
 ```
 
 - `DB_PORT`: portul găsit la pasul 3.
 - `DB_TRUST_SERVER_CERTIFICATE=true`: acceptabil doar când SQL Server e pe aceeași mașină. Altfel, pune `false` și instalează un certificat valid pe SQL Server.
 - `CORS_ALLOWED_ORIGINS`: originea exactă a frontend-ului, dacă există unul în browser (de exemplu `https://app.domeniul-tau.ro`).
+- `ORDER_ADMIN_EMAILS`: adresele care primesc factura fiecărei comenzi noi, separate prin virgulă.
+- `MAIL_SCHEME`: gol pentru portul 587, `smtps` pentru portul 465.
 
 Generează cheia, testează conexiunea și creează cache-urile:
 
@@ -284,10 +316,17 @@ Add-Svc 'pukka-caddy' "$r\caddy\caddy.exe" "run --config $r\caddy\Caddyfile" "<e
 | Serviciu | Rol |
 |---|---|
 | `pukka-php` | Execută aplicația |
-| `pukka-scheduler` | Șterge zilnic tokenurile expirate |
+| `pukka-scheduler` | Trimite în fiecare minut emailurile comenzilor și șterge zilnic tokenurile expirate |
 | `pukka-caddy` | Primește cererile HTTP/HTTPS |
 
-Nu este nevoie de queue worker, pentru că proiectul nu are joburi.
+Nu este nevoie de un serviciu separat pentru queue worker: îl pornește `pukka-scheduler`. Dacă acesta este oprit, emailurile așteaptă în `dbo.api_jobs`.
+
+Trimiterea unui email se încearcă de cel mult 5 ori, la câte 5 minute. Apoi ajunge în `dbo.api_failed_jobs`:
+
+```powershell
+& $r\php\php.exe artisan queue:failed      # emailurile netrimise și eroarea
+& $r\php\php.exe artisan queue:retry all   # le trimite din nou
+```
 
 ## 7. Permisiuni, firewall și pornire
 

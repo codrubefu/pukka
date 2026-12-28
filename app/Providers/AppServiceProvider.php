@@ -8,6 +8,7 @@ use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Middleware\TrustProxies;
 use Illuminate\Http\Request;
+use Illuminate\Mail\Markdown;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
@@ -38,6 +39,9 @@ class AppServiceProvider extends ServiceProvider
         DB::prohibitDestructiveCommands(! $this->app->environment('testing'));
 
         Model::shouldBeStrict(! $this->app->isProduction());
+
+        // Names typed by clients must not become links or formatting in the emails.
+        Markdown::withSecuredEncoding();
 
         Password::defaults(function () {
             $rule = Password::min(12)->letters()->numbers()->max(128);

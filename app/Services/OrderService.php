@@ -1,0 +1,389 @@
+<?php
+
+namespace App\Services;
+
+use App\Mail\NewOrderInvoice;
+use App\Mail\OrderConfirmation;
+use App\Models\Client;
+use App\Models\Invoice;
+use App\Models\InvoiceItem;
+use App\Models\Product;
+use App\Models\ProductStock;
+use App\Models\StockCost;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * Writes an order to the ERP tables the way the ERP writes an invoice without a cash
+ * receipt: the client, the invoice with its lines, the stock and the client balance.
+ *
+ * Amounts are handled as strings with bcmath, never as floats.
+ */
+class OrderService
+{
+    /** The shops use these tables all day: lock single rows, not ranges like lockForUpdate(). */
+    private const ROW_LOCK = 'with(rowlock,updlock)';
+
+    /**
+     * @param  array<string, mixed>  $order  Validated data of StoreOrderRequest
+     */
+    public function place(array $order): Invoice
+    {
+        return DB::transaction(function () use ($order): Invoice {
+            $warehouse = config('erp.stock_gest');
+
+            // Holding this row makes simultaneous orders wait for each other, so the checks
+            // below for an existing order or client cannot miss one that is being written.
+            $lastNumber = DB::table('dbo.gest')->lock(self::ROW_LOCK)->where('nrgest', $warehouse)->value('nrf')
+                ?? throw new \RuntimeException("Warehouse [{$warehouse}] has no invoice number in dbo.gest.");
+
+            $existing = Invoice::query()
+                ->where('nrcmd', $order['nrcmd'])
+                ->where('compid', config('erp.order_compid'))
+                ->first();
+
+            if ($existing) {
+                return $existing;
+            }
+
+            $products = $this->products($order['produse']);
+            $cost = $this->takeFromStock($order['produse'], $products);
+            $lines = array_map(fn (array $item): array => $this->line($item, $products->find($item['idprod'])), $order['produse']);
+
+            $client = $this->findOrRegisterClient($order['client']);
+
+            $number = (int) $lastNumber + 1;
+            DB::table('dbo.gest')->where('nrgest', $warehouse)->update(['nrf' => $number]);
+
+            $invoice = $this->createInvoice($order, $client, $lines, $cost, $number);
+
+            $this->queueEmails($invoice, $this->clientEmail($order['client'], $client));
+
+            return $invoice;
+        }, attempts: 3);
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $items
+     * @return Collection<int, Product>
+     */
+    private function products(array $items): Collection
+    {
+        $products = Product::query()
+            ->select(['idprod', 'clasa', 'grupa', 'art', 'tax1', 'tax2'])
+            ->active()
+            ->findMany(array_column($items, 'idprod'));
+
+        $errors = [];
+
+        foreach ($items as $index => $item) {
+            if (! $products->contains($item['idprod'])) {
+                $errors["produse.{$index}.idprod"] = 'The product does not exist or is not active.';
+            }
+        }
+
+        return $errors === [] ? $products : throw ValidationException::withMessages($errors);
+    }
+
+    /**
+     * Takes the ordered quantities out of the warehouse, oldest stock layers first.
+     *
+     * @param  list<array<string, mixed>>  $items
+     * @param  Collection<int, Product>  $products
+     * @return string What the products cost the shop
+     */
+    private function takeFromStock(array $items, Collection $products): string
+    {
+        $quantities = [];
+
+        foreach ($items as $item) {
+            $quantities[(int) $item['idprod']] = bcadd($quantities[(int) $item['idprod']] ?? '0', (string) $item['cant'], 3);
+        }
+
+        // The same order in every request, so that two of them cannot lock each other out.
+        ksort($quantities);
+
+        $cost = '0';
+        $errors = [];
+
+        foreach ($quantities as $idprod => $quantity) {
+            $productCost = $this->takeProductFromStock($products->find($idprod), $quantity);
+
+            if ($productCost === null) {
+                foreach ($items as $index => $item) {
+                    if ((int) $item['idprod'] === $idprod) {
+                        $errors["produse.{$index}.cant"] = 'There is not enough stock for this product.';
+                    }
+                }
+            }
+
+            $cost = bcadd($cost, $productCost ?? '0', 7);
+        }
+
+        return $errors === [] ? $this->round($cost, 2) : throw ValidationException::withMessages($errors);
+    }
+
+    /**
+     * @return string|null The cost, or null if there is not enough stock
+     */
+    private function takeProductFromStock(Product $product, string $quantity): ?string
+    {
+        $key = [...$product->only(['clasa', 'grupa', 'art']), 'gest' => config('erp.stock_gest')];
+
+        $stock = ProductStock::query()->lock(self::ROW_LOCK)->where($key)->first();
+
+        if (! $stock || bccomp($stock->disponibil ?? '0', $quantity, 3) < 0) {
+            return null;
+        }
+
+        $layers = StockCost::query()
+            ->lock(self::ROW_LOCK)
+            ->where($key)
+            ->where('cantstoc', '>', 0)
+            ->orderBy('datacost')
+            ->orderBy('idstoccost')
+            ->get();
+
+        $missing = $quantity;
+        $cost = '0';
+
+        foreach ($layers as $layer) {
+            if (bccomp($missing, '0', 3) === 0) {
+                break;
+            }
+
+            $taken = bccomp($layer->cantstoc, $missing, 3) < 0 ? $layer->cantstoc : $missing;
+            $missing = bcsub($missing, $taken, 3);
+            $cost = bcadd($cost, bcmul($taken, $layer->cost ?? '0', 7), 7);
+
+            $layer->forceFill([
+                'cantout' => bcadd($layer->cantout ?? '0', $taken, 3),
+                'cantstoc' => bcsub($layer->cantstoc, $taken, 3),
+                'data' => now(),
+            ])->save();
+        }
+
+        if (bccomp($missing, '0', 3) !== 0) {
+            return null;
+        }
+
+        $stock->newQuery()->whereKey($stock->getKey())->decrement('stoc', $quantity);
+
+        return $cost;
+    }
+
+    /**
+     * The price includes VAT. The VAT is what remains after the net value, so that the
+     * invoice total is exactly what the client pays.
+     *
+     * @param  array<string, mixed>  $item
+     * @return array<string, mixed>
+     */
+    private function line(array $item, Product $product): array
+    {
+        // The ERP fills in only one of the two rates.
+        $rate = bcadd($product->tax1 ?? '0', $product->tax2 ?? '0', 4);
+        $divisor = bcadd('1', $rate, 4);
+
+        $gross = $this->round(bcmul((string) $item['pret'], (string) $item['cant'], 5), 2);
+        $net = $this->round(bcdiv($gross, $divisor, 10), 2);
+        $unitPrice = $this->round(bcdiv((string) $item['pret'], $divisor, 10), 4);
+
+        return [
+            ...$product->only(['clasa', 'grupa', 'art']),
+            'cant' => $item['cant'],
+            'cantf' => $item['cant'],
+            'preturon' => $unitPrice,
+            'preturondisc' => $unitPrice,
+            'redproc' => 0,
+            'cotatva' => $rate,
+            'valoare' => $net,
+            'tva' => bcsub($gross, $net, 2),
+        ];
+    }
+
+    /**
+     * An existing client keeps the details from the ERP.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function findOrRegisterClient(array $data): Client
+    {
+        $isCompany = (bool) $data['pj'];
+
+        $existing = Client::query()
+            ->lock(self::ROW_LOCK)
+            ->when(
+                $isCompany,
+                fn ($query) => $query->companyWithTaxNumber($data['cnpcui']),
+                fn ($query) => $query->where('pj', false)->where('email', $data['email']),
+            )
+            ->orderBy('idcl')
+            ->first();
+
+        return $existing ?? $this->registerClient($data, $isCompany);
+    }
+
+    /**
+     * The fixed values are the ones the ERP gives to a new client.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function registerClient(array $data, bool $isCompany): Client
+    {
+        $blank = array_fill_keys([
+            'adresa2', 'reg', 'fax', 'contact', 'mobilcontact', 'emailcontact', 'dirgen', 'teldg', 'emaildg',
+            'dircom', 'teldc', 'emaildc', 'trsfact', 'listapreturi', 'contvanz1', 'contvanz2', 'contvanz3',
+            'cardid', 'idpartener', 'codtpd', 'banca', 'cont',
+        ], '');
+
+        $disabled = array_fill_keys([
+            'comceruta', 'bloccredit', 'blocproforme', 'blocfactura', 'emailfact', 'emailfisacli', 'delegati', 'agentiv',
+        ], false);
+
+        return Client::forceCreate([
+            ...$blank,
+            ...$disabled,
+            'idfirma' => 1,
+            'activ' => true,
+            'pj' => $isCompany,
+            'cnpcui' => $isCompany ? Client::normalizeTaxNumber($data['cnpcui']) : ($data['cnpcui'] ?? Client::NO_CNP),
+            'den' => $data['den'],
+            'prenume' => $data['prenume'] ?? '',
+            'nrc' => $data['nrc'] ?? '',
+            'email' => $data['email'] ?? '',
+            'tel' => $data['tel'] ?? '',
+            'adresa1' => $data['adresa1'],
+            'oras' => $data['oras'],
+            'judet' => (string) $data['idjudet'],
+            'cp' => $data['cp'] ?? '',
+            'tara' => 1,
+            'modp' => 'Numerar',
+            'discount' => 0,
+            'valuta' => 'RON',
+            'tax1' => 0.24,
+            'tax2' => 0,
+            'tax3' => 0,
+            'termenp' => 0,
+            'limcredit' => 0,
+            'limba' => 'Romana',
+            'modlivrare' => 'EXW',
+            'scadenta' => 1,
+            'soldcurent' => 0,
+            'copii' => 1,
+            'formatfact' => 'implicit',
+            'formatproforma' => 'implicit',
+            'formatcotatie' => 'implicit',
+            'utilizator' => config('erp.order_compid'),
+            'datacreare' => now(),
+            'data' => now(),
+        ]);
+    }
+
+    /**
+     * The invoice is left unpaid ("sold"); payments are recorded in the ERP.
+     *
+     * @param  array<string, mixed>  $order
+     * @param  list<array<string, mixed>>  $lines
+     */
+    private function createInvoice(array $order, Client $client, array $lines, string $cost, int $number): Invoice
+    {
+        $warehouse = config('erp.stock_gest');
+        $now = now();
+
+        $net = array_reduce($lines, fn (string $sum, array $line): string => bcadd($sum, $line['valoare'], 2), '0');
+        $vat = array_reduce($lines, fn (string $sum, array $line): string => bcadd($sum, $line['tva'], 2), '0');
+        $total = bcadd($net, $vat, 2);
+        $balance = $client->soldcurent ?? '0';
+
+        $blank = array_fill_keys(['nrfactfisc', 'nume', 'cnp', 'ciserie', 'cinr', 'cipol', 'auto', 'nrauto', 'nrseg', 'com', 'userlogin'], '');
+
+        $invoice = Invoice::forceCreate([
+            ...$blank,
+            'idfirma' => 1,
+            'nrdep' => 1,
+            'nrgest' => $warehouse,
+            'idcl' => $client->idcl,
+            'stotalron' => $net,
+            'tva' => $vat,
+            // Not a rate: the ERP writes 24 on every invoice; the real rates are on the lines.
+            'cotatva' => 24,
+            'totalron' => $total,
+            'sold' => $total,
+            'itotalron' => 0,
+            'modp' => 'Numerar',
+            'tipv' => 'RON',
+            'valuta' => 'RON',
+            'tip' => 'CP',
+            'nrfactspec' => sprintf('FA%d%s01%05d', $warehouse, $now->format('Y'), $number),
+            'nrcmd' => $order['nrcmd'],
+            'adrliv' => $order['adrliv'] ?? '',
+            'idpers' => config('erp.invoice_person'),
+            'costtot' => $cost,
+            'soldcl' => $balance,
+            'validat' => true,
+            'compid' => config('erp.order_compid'),
+            'datafact' => $now,
+            'datascad' => $now,
+            'dataliv' => $now,
+            'data' => $now,
+        ]);
+
+        foreach ($lines as $line) {
+            InvoiceItem::forceCreate([
+                ...$line,
+                ...array_fill_keys(['upccl', 'nrlot', 'ruta', 'com'], ''),
+                'idfirma' => 1,
+                'nrfact' => $invoice->nrfact,
+                'idcl' => $client->idcl,
+                'compid' => config('erp.order_compid'),
+                'data' => $now,
+            ]);
+        }
+
+        $client->forceFill(['soldcurent' => bcadd($balance, $total, 2)])->save();
+
+        return $invoice;
+    }
+
+    /**
+     * Called inside the transaction on purpose: the queue is a table of the same database,
+     * so the invoice and its emails are saved together or not at all.
+     */
+    private function queueEmails(Invoice $invoice, ?string $clientEmail): void
+    {
+        if ($clientEmail !== null) {
+            Mail::to($clientEmail)->queue(new OrderConfirmation($invoice));
+        }
+
+        $admins = config('erp.order_admin_emails');
+
+        if ($admins !== []) {
+            Mail::to($admins)->queue(new NewOrderInvoice($invoice, $clientEmail));
+        }
+    }
+
+    /**
+     * The address given in the order, or else the one in the ERP, which is free text there.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function clientEmail(array $data, Client $client): ?string
+    {
+        if (filled($data['email'] ?? null)) {
+            return $data['email'];
+        }
+
+        return filter_var(trim($client->email ?? ''), FILTER_VALIDATE_EMAIL) ?: null;
+    }
+
+    /**
+     * Rounds a positive amount half up.
+     */
+    private function round(string $amount, int $decimals): string
+    {
+        return bcadd($amount, '0.'.str_repeat('0', $decimals).'5', $decimals);
+    }
+}
