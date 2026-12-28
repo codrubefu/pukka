@@ -15,7 +15,29 @@ class OrderController extends Controller
         summary: 'Register the client (or find the existing one), invoice the order and take the products out of stock',
         security: [['bearerAuth' => []]],
         tags: ['Orders'],
-        requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(ref: '#/components/schemas/OrderRequest')),
+        requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
+            ref: '#/components/schemas/OrderRequest',
+            examples: [
+                new OA\Examples(example: 'person', summary: 'Person (pj: false)', value: [
+                    'nrcmd' => 'WEB-1001',
+                    'client' => [
+                        'pj' => false, 'den' => 'Popescu', 'prenume' => 'Ana', 'cnpcui' => null, 'email' => 'ana@example.com', 'tel' => '0700000000',
+                        'adresa1' => 'Str. Exemplu 1', 'oras' => 'Bucuresti', 'idjudet' => 2, 'cp' => '010101',
+                    ],
+                    'adrliv' => null,
+                    'produse' => [['idprod' => 92964, 'cant' => 2, 'pret' => 18], ['idprod' => 92094, 'cant' => 3, 'pret' => 3]],
+                ]),
+                new OA\Examples(example: 'company', summary: 'Company (pj: true)', value: [
+                    'nrcmd' => 'WEB-1002',
+                    'client' => [
+                        'pj' => true, 'den' => 'Exemplu SRL', 'cnpcui' => 'RO12345678', 'nrc' => 'J40/1/2020', 'email' => 'office@example.com', 'tel' => '0700000000',
+                        'adresa1' => 'Str. Exemplu 1', 'oras' => 'Bucuresti', 'idjudet' => 2, 'cp' => '010101',
+                    ],
+                    'adrliv' => null,
+                    'produse' => [['idprod' => 92964, 'cant' => 2, 'pret' => 18], ['idprod' => 92094, 'cant' => 3, 'pret' => 3]],
+                ]),
+            ],
+        )),
         responses: [
             new OA\Response(response: 201, description: 'Invoice created', content: new OA\JsonContent(properties: [new OA\Property(property: 'data', ref: '#/components/schemas/Order')])),
             new OA\Response(response: 200, description: 'This order number was already invoiced; nothing was changed', content: new OA\JsonContent(properties: [new OA\Property(property: 'data', ref: '#/components/schemas/Order')])),

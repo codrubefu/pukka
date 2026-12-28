@@ -56,7 +56,7 @@ beforeEach(function () {
         gest int NULL,
         cantin numeric(10,3) NULL,
         cantout numeric(10,3) NULL,
-        cantstoc numeric(10,3) NULL,
+        cantstoc AS ([cantin]-[cantout]),
         cost numeric(13,4) NULL,
         datacost datetime NULL,
         [data] datetime NULL,
@@ -168,7 +168,6 @@ function stockedProduct(array $layers = [10], array $attributes = []): Product
     foreach ($layers as $index => $quantity) {
         StockCost::factory()->forProduct($product)->create([
             'cantin' => $quantity,
-            'cantstoc' => $quantity,
             'cost' => 5 + $index,
             'datacost' => now()->subDays(30 - $index),
         ]);
@@ -309,7 +308,7 @@ test('takes the stock from the oldest layers of the shop warehouse and adds up t
     Sanctum::actingAs(User::factory()->create());
     $product = stockedProduct([2, 3, 4]);
     ProductStock::factory()->forProduct($product)->create(['gest' => 3, 'stoc' => 50]);
-    StockCost::factory()->forProduct($product)->create(['gest' => 3, 'cantstoc' => 50, 'datacost' => now()->subYear()]);
+    StockCost::factory()->forProduct($product)->create(['gest' => 3, 'cantin' => 50, 'datacost' => now()->subYear()]);
 
     // The same product on two lines counts as 4 in total: 2 x 5 + 2 x 6 = 22.
     $this->postJson('/api/v1/orders', orderPayload([
@@ -354,7 +353,7 @@ test('an order without enough stock writes nothing and uses no invoice number', 
     'no stock row' => [fn () => Product::factory()->create()],
     'layers below the stock' => [function () {
         $product = stockedProduct([10]);
-        StockCost::query()->where('art', $product->art)->update(['cantstoc' => 4]);
+        StockCost::query()->where('art', $product->art)->update(['cantin' => 4]);
 
         return $product;
     }],

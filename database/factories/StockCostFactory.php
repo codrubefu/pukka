@@ -27,7 +27,6 @@ class StockCostFactory extends Factory
             'gest' => 1,
             'cantin' => 10,
             'cantout' => 0,
-            'cantstoc' => 10,
             'cost' => fake()->randomFloat(4, 1, 100),
             'datacost' => now(),
             'data' => now(),

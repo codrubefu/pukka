@@ -151,7 +151,7 @@ GRANT SELECT, INSERT          ON dbo.trzfact    TO pukka_app;
 GRANT SELECT, INSERT          ON dbo.trzdetfact TO pukka_app;
 GRANT UPDATE (stoc)           ON dbo.detprod    TO pukka_app;
 GRANT SELECT                  ON dbo.stoccost   TO pukka_app;
-GRANT UPDATE (cantout, cantstoc, [data]) ON dbo.stoccost TO pukka_app;
+GRANT UPDATE (cantout, [data]) ON dbo.stoccost TO pukka_app;
 GRANT SELECT                  ON dbo.gest       TO pukka_app;
 GRANT UPDATE (nrf)            ON dbo.gest       TO pukka_app;
 -- Vânzătorul de pe factura PDF. Doar aceste coloane: tabela conține și parole.

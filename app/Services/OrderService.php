@@ -160,7 +160,6 @@ class OrderService
 
             $layer->forceFill([
                 'cantout' => bcadd($layer->cantout ?? '0', $taken, 3),
-                'cantstoc' => bcsub($layer->cantstoc, $taken, 3),
                 'data' => now(),
             ])->save();
         }
