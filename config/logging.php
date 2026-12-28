@@ -38,6 +38,23 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | API Call Logs
+    |--------------------------------------------------------------------------
+    |
+    | Every API call is written to {path}/YYYY/MM/DD/success.log or error.log,
+    | whatever LOG_LEVEL is. Folders older than "days" are deleted daily by the
+    | scheduler; 0 keeps them forever.
+    |
+    */
+
+    'api' => [
+        'enabled' => (bool) env('API_LOG_ENABLED', true),
+        'path' => storage_path('logs/api'),
+        'days' => (int) env('API_LOG_DAYS', 90),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Log Channels
     |--------------------------------------------------------------------------
     |
