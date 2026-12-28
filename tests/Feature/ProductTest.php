@@ -2,6 +2,7 @@
 
 use App\Models\Category;
 use App\Models\Product;
+use App\Models\ProductBarcode;
 use App\Models\ProductPrice;
 use App\Models\ProductStock;
 use App\Models\Subcategory;
@@ -47,6 +48,20 @@ beforeEach(function () {
         compid char(30) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
         idpret numeric(18,0) IDENTITY(1,1) NOT NULL,
         CONSTRAINT PK_pret PRIMARY KEY (idpret)
+    )');
+
+    DB::statement('CREATE TABLE dbo.upc (
+        idfirma numeric(18,0) DEFAULT 1 NULL,
+        clasa char(30) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
+        grupa char(20) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
+        art char(30) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
+        upc char(20) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
+        upcdesc nvarchar(60) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
+        [data] datetime NULL,
+        compid char(30) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
+        idupc numeric(18,0) IDENTITY(1,1) NOT NULL,
+        codint bit DEFAULT 0 NULL,
+        CONSTRAINT PK_upc PRIMARY KEY (idupc)
     )');
 
     DB::statement('CREATE TABLE dbo.detprod (
@@ -112,6 +127,7 @@ test('lists a product with all its prices and without char padding', function ()
     ]);
 
     ProductStock::factory()->forProduct($product)->create(['stoc' => 12.5]);
+    ProductBarcode::factory()->forProduct($product)->create(['upc' => '8003938009420']);
 
     $response = $this->getJson('/api/v1/products')->assertOk();
 
@@ -124,6 +140,7 @@ test('lists a product with all its prices and without char padding', function ()
         'desc2' => '',
         'um' => 'BUC',
         'upc' => null,
+        'ean' => ['8003938009420'],
         'tax1' => '0.0000',
         'tax2' => '0.1100',
         'valuta' => 'RON',
@@ -162,6 +179,76 @@ test('keeps prices apart for products that differ only by one key column', funct
         ->assertOk()
         ->assertJsonPath('data.0.preturi.*.pret', ['10.0000'])
         ->assertJsonPath('data.1.preturi.*.pret', ['20.0000']);
+})->with(['clasa', 'grupa', 'art']);
+
+test('lists all EAN codes of a product, with those marked internal last', function () {
+    Sanctum::actingAs(User::factory()->create());
+
+    $product = Product::factory()->create();
+    ProductBarcode::factory()->forProduct($product)->internal()->create(['upc' => '4025089004240']);
+    ProductBarcode::factory()->forProduct($product)->create(['upc' => '4001638581165']);
+    ProductBarcode::factory()->forProduct($product)->create(['upc' => '4001638581158']);
+
+    $this->getJson('/api/v1/products')
+        ->assertOk()
+        ->assertJsonPath('data.0.ean', ['4001638581165', '4001638581158', '4025089004240']);
+});
+
+test('lists a repeated EAN code once', function () {
+    Sanctum::actingAs(User::factory()->create());
+
+    $product = Product::factory()->create();
+    ProductBarcode::factory()->count(2)->forProduct($product)->create(['upc' => '4001638581158']);
+
+    $this->getJson('/api/v1/products')
+        ->assertOk()
+        ->assertJsonPath('data.0.ean', ['4001638581158']);
+});
+
+test('lists only codes in an EAN format', function (?string $code, array $expected) {
+    Sanctum::actingAs(User::factory()->create());
+
+    $product = Product::factory()->create();
+    ProductBarcode::factory()->forProduct($product)->create(['upc' => $code]);
+
+    $this->getJson('/api/v1/products')
+        ->assertOk()
+        ->assertJsonPath('data.0.ean', $expected);
+})->with([
+    '8 digits' => ['42516194', ['42516194']],
+    '12 digits with a leading zero' => ['040094909223', ['040094909223']],
+    '14 digits' => ['14001638581155', ['14001638581155']],
+    'leading tab' => ["\t4008471507925", ['4008471507925']],
+    'short shop code' => ['191632', []],
+    '9 digits' => ['140000410', []],
+    'too long' => ['6591200121360696166', []],
+    'not only digits' => ['.7770001', []],
+    'null' => [null, []],
+]);
+
+test('lists a product without codes with an empty EAN list', function () {
+    Sanctum::actingAs(User::factory()->create());
+
+    Product::factory()->create();
+
+    $this->getJson('/api/v1/products')
+        ->assertOk()
+        ->assertJsonPath('data.0.ean', []);
+});
+
+test('keeps EAN codes apart for products that differ only by one key column', function (string $column) {
+    Sanctum::actingAs(User::factory()->create());
+
+    $key = ['clasa' => 'CLASA A', 'grupa' => 'GRUPA A', 'art' => 'ART A'];
+    $first = Product::factory()->create($key);
+    $second = Product::factory()->create([...$key, $column => 'ALTUL']);
+    ProductBarcode::factory()->forProduct($first)->create(['upc' => '4001638581158']);
+    ProductBarcode::factory()->forProduct($second)->create(['upc' => '4001638581165']);
+
+    $this->getJson('/api/v1/products')
+        ->assertOk()
+        ->assertJsonPath('data.0.ean', ['4001638581158'])
+        ->assertJsonPath('data.1.ean', ['4001638581165']);
 })->with(['clasa', 'grupa', 'art']);
 
 test('lists only the stock of the configured warehouse', function () {
@@ -407,7 +494,7 @@ test('showing a product returns 401 without a token', function () {
     $this->getJson('/api/v1/products/1')->assertUnauthorized();
 });
 
-test('shows a single product with its prices and stock', function () {
+test('shows a single product with its prices, stock and EAN codes', function () {
     Sanctum::actingAs(User::factory()->create());
 
     [$other, $product] = Product::factory()->count(2)->create();
@@ -415,12 +502,14 @@ test('shows a single product with its prices and stock', function () {
     ProductPrice::factory()->forProduct($product)->create(['pret' => 20]);
     ProductStock::factory()->forProduct($other)->create(['stoc' => 3]);
     ProductStock::factory()->forProduct($product)->create(['stoc' => 5]);
+    ProductBarcode::factory()->forProduct($product)->create(['upc' => '4001638581158']);
 
     $this->getJson("/api/v1/products/{$product->idprod}")
         ->assertOk()
         ->assertJsonPath('data.idprod', $product->idprod)
         ->assertJsonPath('data.art', $product->art)
         ->assertJsonPath('data.stoc', '5.000')
+        ->assertJsonPath('data.ean', ['4001638581158'])
         ->assertJsonPath('data.preturi.*.pret', ['20.0000']);
 });
 

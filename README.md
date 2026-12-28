@@ -68,14 +68,16 @@ All endpoints are under `/api/v1`. Everything except `login` requires `Authoriza
 | GET | `/auth/me` | Current user |
 | POST | `/auth/logout` | Revoke the current token |
 | GET | `/categories?per_page=15&page=1` | Active categories with their active subcategories (paginated, `per_page` ≤ 100) |
-| GET | `/products?per_page=15&page=1` | Active products with their stock and all their prices (paginated, `per_page` ≤ 500) |
-| GET | `/products/{idprod}` | One active product with its stock and all its prices (404 if it is inactive or does not exist) |
+| GET | `/products?per_page=15&page=1` | Active products with their stock, EAN codes and all their prices (paginated, `per_page` ≤ 500) |
+| GET | `/products/{idprod}` | One active product with its stock, EAN codes and all its prices (404 if it is inactive or does not exist) |
 | GET | `/products/stock/{idprod}` | Only the stock of one active product: `{"data": {"stoc": "12.000"}}` (404 if it is inactive or does not exist) |
 | POST | `/orders` | Register the client (or find the existing one), invoice the order and take the products out of stock |
 
 `/products` accepts these optional filters, combined with AND: `idclasa` and `idgrupa` (ids from `/categories`), `clasa` and `grupa` (exact names, case-insensitive), `stoc` (`1` = only products whose `stoc` is greater than 1, `0` = all products, same as leaving it out). An unknown class or group returns an empty list; an invalid or empty one returns 422.
 
 `stoc` is the available stock (`dbo.detprod.disponibil`) in the shop warehouse only, set by `ERP_STOCK_GEST` (default 1). Damaged and expired goods are kept in other warehouses and are not included.
+
+`ean` lists every code of the product in `dbo.upc` that has 8, 12, 13 or 14 digits, with those marked internal (`codint`) last. Shorter shop codes are left out; a product without an EAN has `[]`.
 
 Two things can be slightly out of date: the `/products` total (`meta.total`, `meta.last_page`) is cached for 60 seconds, and `/categories` for up to 10 minutes. Products, stock and prices are always read live. `php artisan cache:clear` drops both, and also resets the rate limits.
 

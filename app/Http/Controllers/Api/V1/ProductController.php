@@ -29,7 +29,7 @@ class ProductController extends Controller
 
     #[OA\Get(
         path: '/api/v1/products',
-        summary: 'Export active products with their stock and all their prices (paginated); filters are combined with AND',
+        summary: 'Export active products with their stock, EAN codes and all their prices (paginated); filters are combined with AND',
         security: [['bearerAuth' => []]],
         tags: ['Products'],
         parameters: [
@@ -90,7 +90,7 @@ class ProductController extends Controller
 
     #[OA\Get(
         path: '/api/v1/products/{idprod}',
-        summary: 'Get one active product with its stock and all its prices',
+        summary: 'Get one active product with its stock, EAN codes and all its prices',
         security: [['bearerAuth' => []]],
         tags: ['Products'],
         parameters: [
@@ -133,7 +133,7 @@ class ProductController extends Controller
     }
 
     /**
-     * Active products with the columns, stock and prices that ProductResource needs.
+     * Active products with the columns, stock, prices and barcodes that ProductResource needs.
      *
      * @return Builder<Product>
      */
@@ -156,6 +156,10 @@ class ProductController extends Controller
                         'dbo.pret.cf', 'dbo.pret.pretnir', 'dbo.pret.data',
                     ])
                     ->orderBy('dbo.pret.idpret'),
+                'barcodes' => fn (HasMany $query) => $query
+                    ->select(['dbo.genprod.idprod', 'dbo.upc.idupc', 'dbo.upc.upc'])
+                    ->orderBy('dbo.upc.codint')
+                    ->orderBy('dbo.upc.idupc'),
             ]);
     }
 }

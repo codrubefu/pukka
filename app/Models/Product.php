@@ -41,6 +41,36 @@ class Product extends Model
     }
 
     /**
+     * All codes of the product, internal ones included, linked like the prices.
+     *
+     * @return HasMany<ProductBarcode, $this>
+     */
+    public function barcodes(): HasMany
+    {
+        return $this->hasMany(ProductBarcode::class, 'dbo.genprod.idprod', 'idprod')
+            ->join('dbo.genprod', fn (JoinClause $join) => $join
+                ->on('dbo.genprod.clasa', '=', 'dbo.upc.clasa')
+                ->on('dbo.genprod.grupa', '=', 'dbo.upc.grupa')
+                ->on('dbo.genprod.art', '=', 'dbo.upc.art'));
+    }
+
+    /**
+     * The distinct codes in an EAN/UPC format (8, 12, 13 or 14 digits). The format
+     * decides, not "codint": the ERP also marks some real EAN codes as internal.
+     *
+     * @return list<string>
+     */
+    public function eanCodes(): array
+    {
+        return $this->barcodes
+            ->map(fn (ProductBarcode $barcode): string => trim((string) $barcode->upc))
+            ->filter(fn (string $code): bool => preg_match('/^(\d{8}|\d{12,14})$/', $code) === 1)
+            ->unique()
+            ->values()
+            ->all();
+    }
+
+    /**
      * @param  Builder<Product>  $query
      */
     #[Scope]
