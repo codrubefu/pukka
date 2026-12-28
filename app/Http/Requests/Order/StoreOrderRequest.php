@@ -41,6 +41,10 @@ use OpenApi\Attributes as OA;
                 new OA\Property(property: 'cant', type: 'number', example: 2, description: 'At most 3 decimals'),
                 new OA\Property(property: 'pret', type: 'number', example: 18, description: 'Final unit price in RON, VAT included, at most 2 decimals'),
             ], type: 'object'),
+            example: [
+                ['idprod' => 92964, 'cant' => 2, 'pret' => 18],
+                ['idprod' => 92094, 'cant' => 3, 'pret' => 3],
+            ],
         ),
     ],
 )]
