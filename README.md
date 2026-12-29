@@ -88,6 +88,7 @@ Two things can be slightly out of date: the `/products` total (`meta.total`, `me
 ```json
 {
   "nrcmd": "WEB-1001",
+  "payment_method": "card",
   "client": {
     "pj": false, "den": "Popescu", "prenume": "Ana", "email": "ana@example.com",
     "adresa1": "Str. Exemplu 1", "oras": "Bucuresti", "idjudet": 2
@@ -97,6 +98,7 @@ Two things can be slightly out of date: the `/products` total (`meta.total`, `me
 ```
 
 - `nrcmd` is the order number in the shop. Sending it again returns the first invoice with 200 instead of 201 and changes nothing, so a failed request can be retried safely.
+- `payment_method` is required: `card`, `payment_on_delivery` or `inshop`. For now it is only validated, not saved in the ERP.
 - Companies (`pj: true`) are found by `cnpcui`, with or without `RO`; people by `email`. An existing client keeps the details from the ERP.
 - `pret` is the final unit price in RON, VAT included. It is **not** compared with the ERP prices.
 - Too little stock in the `ERP_STOCK_GEST` warehouse, or an unknown or inactive product, returns 422.

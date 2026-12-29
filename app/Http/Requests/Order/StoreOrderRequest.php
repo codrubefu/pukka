@@ -9,9 +9,10 @@ use OpenApi\Attributes as OA;
 
 #[OA\Schema(
     schema: 'OrderRequest',
-    required: ['nrcmd', 'client', 'produse'],
+    required: ['nrcmd', 'payment_method', 'client', 'produse'],
     properties: [
         new OA\Property(property: 'nrcmd', type: 'string', maxLength: 50, example: 'WEB-1001', description: 'Order number in the shop. Sending it again returns the first invoice.'),
+        new OA\Property(property: 'payment_method', type: 'string', enum: ['card', 'payment_on_delivery', 'inshop'], example: 'card', description: 'Only validated for now; it is not saved in the ERP.'),
         new OA\Property(
             property: 'client',
             required: ['pj', 'den', 'adresa1', 'oras', 'idjudet'],
@@ -66,6 +67,7 @@ class StoreOrderRequest extends FormRequest
 
         return [
             'nrcmd' => ['required', 'string', 'max:50'],
+            'payment_method' => ['required', 'string', Rule::in(['card', 'payment_on_delivery', 'inshop'])],
             'adrliv' => ['nullable', 'string', 'max:100'],
 
             'client' => ['required', 'array'],

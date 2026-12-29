@@ -185,6 +185,7 @@ function orderPayload(array $items, array $client = []): array
 {
     return [
         'nrcmd' => 'WEB-1001',
+        'payment_method' => 'card',
         'client' => [
             'pj' => false,
             'den' => 'Popescu',
@@ -405,6 +406,8 @@ test('rejects invalid input', function (string $field, mixed $value) {
 })->with([
     'no order number' => ['nrcmd', null],
     'order number too long' => ['nrcmd', str_repeat('A', 51)],
+    'no payment method' => ['payment_method', null],
+    'unknown payment method' => ['payment_method', 'cash'],
     'no products' => ['produse', []],
     'person without email' => ['client.email', null],
     'person without first name' => ['client.prenume', null],
@@ -417,6 +420,16 @@ test('rejects invalid input', function (string $field, mixed $value) {
     'price with 3 decimals' => ['produse.0.pret', 1.234],
     'delivery address too long' => ['adrliv', str_repeat('A', 101)],
 ]);
+
+test('accepts every payment method', function (string $method) {
+    Sanctum::actingAs(User::factory()->create());
+    $product = stockedProduct();
+
+    $this->postJson('/api/v1/orders', [
+        ...orderPayload([['idprod' => $product->idprod, 'cant' => 1, 'pret' => 10]]),
+        'payment_method' => $method,
+    ])->assertCreated();
+})->with(['card', 'payment_on_delivery', 'inshop']);
 
 test('a company needs a tax number containing digits', function (?string $cui) {
     Sanctum::actingAs(User::factory()->create());

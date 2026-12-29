@@ -20,6 +20,7 @@ class OrderController extends Controller
             examples: [
                 new OA\Examples(example: 'person', summary: 'Person (pj: false)', value: [
                     'nrcmd' => 'WEB-1001',
+                    'payment_method' => 'card',
                     'client' => [
                         'pj' => false, 'den' => 'Popescu', 'prenume' => 'Ana', 'cnpcui' => null, 'email' => 'ana@example.com', 'tel' => '0700000000',
                         'adresa1' => 'Str. Exemplu 1', 'oras' => 'Bucuresti', 'idjudet' => 2, 'cp' => '010101',
@@ -29,6 +30,7 @@ class OrderController extends Controller
                 ]),
                 new OA\Examples(example: 'company', summary: 'Company (pj: true)', value: [
                     'nrcmd' => 'WEB-1002',
+                    'payment_method' => 'payment_on_delivery',
                     'client' => [
                         'pj' => true, 'den' => 'Exemplu SRL', 'cnpcui' => 'RO12345678', 'nrc' => 'J40/1/2020', 'email' => 'office@example.com', 'tel' => '0700000000',
                         'adresa1' => 'Str. Exemplu 1', 'oras' => 'Bucuresti', 'idjudet' => 2, 'cp' => '010101',
