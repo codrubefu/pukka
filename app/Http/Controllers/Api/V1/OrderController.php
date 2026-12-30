@@ -78,12 +78,12 @@ class OrderController extends Controller
     }
 
     #[OA\Get(
-        path: '/api/v1/orders/{nrfact}/invoice',
+        path: '/api/v1/orders/{nrcmd}/invoice',
         summary: 'Download the invoice of an order placed through this API, as PDF',
         security: [['bearerAuth' => []]],
         tags: ['Orders'],
         parameters: [
-            new OA\Parameter(name: 'nrfact', in: 'path', required: true, description: 'Invoice id returned by POST /orders', schema: new OA\Schema(type: 'integer', example: 11698)),
+            new OA\Parameter(name: 'nrcmd', in: 'path', required: true, description: 'Order number in the shop, as sent to POST /orders', schema: new OA\Schema(type: 'string', example: 'WEB-1001')),
         ],
         responses: [
             new OA\Response(response: 200, description: 'The PDF file', content: new OA\MediaType(mediaType: 'application/pdf', schema: new OA\Schema(type: 'string', format: 'binary'))),
@@ -94,7 +94,7 @@ class OrderController extends Controller
     )]
     public function invoice(string $order, InvoicePdf $pdf): Response
     {
-        $invoice = Invoice::query()->placedOnline()->findOrFail($order);
+        $invoice = Invoice::query()->placedOnline()->where('nrcmd', $order)->firstOrFail();
 
         return response($pdf->render($invoice), headers: [
             'Content-Type' => 'application/pdf',

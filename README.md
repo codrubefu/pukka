@@ -73,7 +73,7 @@ All endpoints are under `/api/v1`. Everything except `login` requires `Authoriza
 | GET | `/products/stock/{idprod}` | Only the stock of one active product: `{"data": {"stoc": "12.000"}}` (404 if it is inactive or does not exist) |
 | POST | `/orders` | Register the client (or find the existing one), invoice the order and take the products out of stock |
 | GET | `/orders/{nrfact}` | One order, with the same fields as the answer of `POST /orders` (404 if it does not exist or was not placed through the API) |
-| GET | `/orders/{nrfact}/invoice` | The invoice of that order as a PDF file (404 as above) |
+| GET | `/orders/{nrcmd}/invoice` | The invoice of an order as a PDF file, by the order number of the shop, e.g. `/orders/WEB-1001/invoice` (404 as above) |
 
 `/products` accepts these optional filters, combined with AND: `idclasa` and `idgrupa` (ids from `/categories`), `clasa` and `grupa` (exact names, case-insensitive), `stoc` (`1` = only products whose `stoc` is greater than 1, `0` = all products, same as leaving it out). An unknown class or group returns an empty list; an invalid or empty one returns 422.
 

@@ -605,16 +605,22 @@ test('returns an order as it was answered when placed', function () {
     $this->getJson("/api/v1/orders/{$placed->json('data.nrfact')}")->assertOk()->assertExactJson($placed->json());
 });
 
-test('downloads the invoice of an order as PDF', function () {
+test('downloads the invoice of an order as PDF by its order number', function (string $orderNumber) {
     $this->travelTo('2026-12-28 10:00:00');
-    $invoice = placedInvoice();
+    placedInvoice()->forceFill(['nrcmd' => $orderNumber])->save();
 
-    $response = $this->get("/api/v1/orders/{$invoice->nrfact}/invoice")
+    $response = $this->get('/api/v1/orders/'.rawurlencode($orderNumber).'/invoice')
         ->assertOk()
         ->assertHeader('Content-Type', 'application/pdf')
         ->assertDownload('FA120260101699.pdf');
 
     expect($response->getContent())->toStartWith('%PDF');
+})->with(['WEB-1001', 'only digits' => '1001', 'with a slash' => 'WEB/1001']);
+
+test('the invoice is not found by its id', function () {
+    $invoice = placedInvoice();
+
+    $this->getJson("/api/v1/orders/{$invoice->nrfact}/invoice")->assertNotFound();
 });
 
 test('reading an unknown order returns 404', function (string $path) {
@@ -623,12 +629,13 @@ test('reading an unknown order returns 404', function (string $path) {
     $this->getJson("/api/v1/orders/999999{$path}")->assertNotFound();
 })->with('order endpoints');
 
-test('reading an invoice made in the ERP returns 404', function (string $path, array $attributes) {
+test('reading an invoice made in the ERP returns 404', function (array $attributes) {
     $invoice = placedInvoice();
     $invoice->forceFill($attributes)->save();
 
-    $this->getJson("/api/v1/orders/{$invoice->nrfact}{$path}")->assertNotFound();
-})->with('order endpoints')->with([
+    $this->getJson("/api/v1/orders/{$invoice->nrfact}")->assertNotFound();
+    $this->getJson('/api/v1/orders/WEB-1001/invoice')->assertNotFound();
+})->with([
     'other station' => [['compid' => 'Casa2']],
     'blank order number' => [['nrcmd' => '']],
     'no order number' => [['nrcmd' => null]],
