@@ -3,6 +3,8 @@
 namespace App\Models;
 
 use App\Casts\RightTrimmed;
+use Illuminate\Database\Eloquent\Attributes\Scope;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -40,6 +42,17 @@ class Invoice extends Model
     public function company(): BelongsTo
     {
         return $this->belongsTo(Company::class, 'idfirma', 'idfirma')->select(Company::INVOICE_COLUMNS);
+    }
+
+    /**
+     * Only invoices of orders placed through the API, not the ones made in the ERP.
+     *
+     * @param  Builder<Invoice>  $query
+     */
+    #[Scope]
+    protected function placedOnline(Builder $query): void
+    {
+        $query->where('compid', config('erp.order_compid'))->where('nrcmd', '<>', '');
     }
 
     /**

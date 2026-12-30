@@ -22,5 +22,9 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             ->where('product', '[0-9]{1,18}')->name('products.stock');
 
         Route::post('orders', [OrderController::class, 'store'])->name('orders.store');
+        Route::get('orders/{order}', [OrderController::class, 'show'])
+            ->where('order', '[0-9]{1,18}')->name('orders.show');
+        Route::get('orders/{order}/invoice', [OrderController::class, 'invoice'])
+            ->where('order', '[0-9]{1,18}')->name('orders.invoice');
     });
 });

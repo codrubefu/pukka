@@ -592,3 +592,46 @@ test('a client name cannot put a link in the emails', function () {
 
     $mail->assertDontSeeInHtml('href="https://evil.example"', false);
 });
+
+test('reading an order returns 401 without a token', function (string $path) {
+    $this->getJson("/api/v1/orders/11698{$path}")->assertUnauthorized();
+})->with('order endpoints');
+
+test('returns an order as it was answered when placed', function () {
+    Sanctum::actingAs(User::factory()->create());
+    $product = stockedProduct();
+    $placed = $this->postJson('/api/v1/orders', orderPayload([['idprod' => $product->idprod, 'cant' => 1, 'pret' => 10]]))->assertCreated();
+
+    $this->getJson("/api/v1/orders/{$placed->json('data.nrfact')}")->assertOk()->assertExactJson($placed->json());
+});
+
+test('downloads the invoice of an order as PDF', function () {
+    $this->travelTo('2026-12-28 10:00:00');
+    $invoice = placedInvoice();
+
+    $response = $this->get("/api/v1/orders/{$invoice->nrfact}/invoice")
+        ->assertOk()
+        ->assertHeader('Content-Type', 'application/pdf')
+        ->assertDownload('FA120260101699.pdf');
+
+    expect($response->getContent())->toStartWith('%PDF');
+});
+
+test('reading an unknown order returns 404', function (string $path) {
+    Sanctum::actingAs(User::factory()->create());
+
+    $this->getJson("/api/v1/orders/999999{$path}")->assertNotFound();
+})->with('order endpoints');
+
+test('reading an invoice made in the ERP returns 404', function (string $path, array $attributes) {
+    $invoice = placedInvoice();
+    $invoice->forceFill($attributes)->save();
+
+    $this->getJson("/api/v1/orders/{$invoice->nrfact}{$path}")->assertNotFound();
+})->with('order endpoints')->with([
+    'other station' => [['compid' => 'Casa2']],
+    'blank order number' => [['nrcmd' => '']],
+    'no order number' => [['nrcmd' => null]],
+]);
+
+dataset('order endpoints', ['order' => '', 'invoice' => '/invoice']);

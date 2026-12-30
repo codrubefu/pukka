@@ -5,7 +5,10 @@ namespace App\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Order\StoreOrderRequest;
 use App\Http\Resources\OrderResource;
+use App\Models\Invoice;
+use App\Services\InvoicePdf;
 use App\Services\OrderService;
+use Illuminate\Http\Response;
 use OpenApi\Attributes as OA;
 
 class OrderController extends Controller
@@ -52,5 +55,50 @@ class OrderController extends Controller
     {
         // The resource answers 201 for a new invoice and 200 for an existing one.
         return new OrderResource($orders->place($request->validated())->load('items'));
+    }
+
+    #[OA\Get(
+        path: '/api/v1/orders/{nrfact}',
+        summary: 'Get one order placed through this API',
+        security: [['bearerAuth' => []]],
+        tags: ['Orders'],
+        parameters: [
+            new OA\Parameter(name: 'nrfact', in: 'path', required: true, description: 'Invoice id returned by POST /orders', schema: new OA\Schema(type: 'integer', example: 11698)),
+        ],
+        responses: [
+            new OA\Response(response: 200, description: 'OK', content: new OA\JsonContent(properties: [new OA\Property(property: 'data', ref: '#/components/schemas/Order')])),
+            new OA\Response(response: 401, ref: '#/components/responses/Unauthenticated'),
+            new OA\Response(response: 404, ref: '#/components/responses/NotFound'),
+            new OA\Response(response: 429, ref: '#/components/responses/TooManyRequests'),
+        ],
+    )]
+    public function show(string $order): OrderResource
+    {
+        return new OrderResource(Invoice::query()->placedOnline()->with('items')->findOrFail($order));
+    }
+
+    #[OA\Get(
+        path: '/api/v1/orders/{nrfact}/invoice',
+        summary: 'Download the invoice of an order placed through this API, as PDF',
+        security: [['bearerAuth' => []]],
+        tags: ['Orders'],
+        parameters: [
+            new OA\Parameter(name: 'nrfact', in: 'path', required: true, description: 'Invoice id returned by POST /orders', schema: new OA\Schema(type: 'integer', example: 11698)),
+        ],
+        responses: [
+            new OA\Response(response: 200, description: 'The PDF file', content: new OA\MediaType(mediaType: 'application/pdf', schema: new OA\Schema(type: 'string', format: 'binary'))),
+            new OA\Response(response: 401, ref: '#/components/responses/Unauthenticated'),
+            new OA\Response(response: 404, ref: '#/components/responses/NotFound'),
+            new OA\Response(response: 429, ref: '#/components/responses/TooManyRequests'),
+        ],
+    )]
+    public function invoice(string $order, InvoicePdf $pdf): Response
+    {
+        $invoice = Invoice::query()->placedOnline()->findOrFail($order);
+
+        return response($pdf->render($invoice), headers: [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => "attachment; filename=\"{$invoice->nrfactspec}.pdf\"",
+        ]);
     }
 }
