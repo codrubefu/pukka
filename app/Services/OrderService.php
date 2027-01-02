@@ -9,8 +9,11 @@ use App\Models\Invoice;
 use App\Models\InvoiceItem;
 use App\Models\Product;
 use App\Models\ProductStock;
+use App\Models\ReceiptItem;
 use App\Models\StockCost;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Validation\ValidationException;
@@ -66,13 +69,50 @@ class OrderService
     }
 
     /**
+     * Only emails an order that is handled in the shop. Nothing is written to the ERP, so
+     * the returned invoice is not saved and has no number.
+     *
+     * @param  array<string, mixed>  $order  Validated data of StoreOrderRequest
+     */
+    public function notifyInShop(array $order): Invoice
+    {
+        $products = $this->products($order['produse']);
+        $this->checkStock($order['produse'], $products);
+
+        $client = $this->clientQuery($order['client'])->first()
+            ?? (new Client)->forceFill(Arr::only($order['client'], ['pj', 'den', 'prenume', 'email', 'tel']));
+
+        $lines = array_map(fn (array $item): array => $this->line($item, $products->find($item['idprod'])), $order['produse']);
+
+        $invoice = (new Invoice)->forceFill([
+            ...$this->totals($lines),
+            'idfirma' => 1,
+            'idcl' => $client->idcl,
+            'nrcmd' => $order['nrcmd'],
+            'adrliv' => $order['adrliv'] ?? '',
+            'datafact' => now(),
+        ]);
+
+        $invoice->setRelation('client', $client);
+        $invoice->setRelation('items', (new InvoiceItem)->newCollection(array_map(
+            fn (array $item, array $line): InvoiceItem => (new InvoiceItem)->forceFill([...$line, 'um' => $products->find($item['idprod'])->um]),
+            $order['produse'],
+            $lines,
+        )));
+
+        DB::transaction(fn () => $this->queueEmails($invoice, $this->clientEmail($order['client'], $client)));
+
+        return $invoice;
+    }
+
+    /**
      * @param  list<array<string, mixed>>  $items
      * @return Collection<int, Product>
      */
     private function products(array $items): Collection
     {
         $products = Product::query()
-            ->select(['idprod', 'clasa', 'grupa', 'art', 'tax1', 'tax2'])
+            ->select(['idprod', 'clasa', 'grupa', 'art', 'um', 'tax1', 'tax2'])
             ->active()
             ->findMany(array_column($items, 'idprod'));
 
@@ -88,13 +128,12 @@ class OrderService
     }
 
     /**
-     * Takes the ordered quantities out of the warehouse, oldest stock layers first.
+     * The total quantity of each product, by product id.
      *
      * @param  list<array<string, mixed>>  $items
-     * @param  Collection<int, Product>  $products
-     * @return string What the products cost the shop
+     * @return array<int, string>
      */
-    private function takeFromStock(array $items, Collection $products): string
+    private function quantities(array $items): array
     {
         $quantities = [];
 
@@ -105,18 +144,90 @@ class OrderService
         // The same order in every request, so that two of them cannot lock each other out.
         ksort($quantities);
 
+        return $quantities;
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $items
+     * @return array<string, string>
+     */
+    private function stockErrors(array $items, int $idprod): array
+    {
+        $errors = [];
+
+        foreach ($items as $index => $item) {
+            if ((int) $item['idprod'] === $idprod) {
+                $errors["produse.{$index}.cant"] = 'There is not enough stock for this product.';
+            }
+        }
+
+        return $errors;
+    }
+
+    /**
+     * Rejects an order above the available stock, without locking or changing it.
+     *
+     * @param  list<array<string, mixed>>  $items
+     * @param  Collection<int, Product>  $products
+     */
+    private function checkStock(array $items, Collection $products): void
+    {
+        $quantities = $this->quantities($items);
+        $unclosedSales = $this->unclosedSales(array_keys($quantities));
+        $errors = [];
+
+        foreach ($quantities as $idprod => $quantity) {
+            $stock = ProductStock::query()->where($this->stockKey($products->find($idprod)))->first();
+
+            if (! $this->isEnough($stock, $quantity, $unclosedSales[$idprod] ?? '0')) {
+                $errors += $this->stockErrors($items, $idprod);
+            }
+        }
+
+        if ($errors !== []) {
+            throw ValidationException::withMessages($errors);
+        }
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function stockKey(Product $product): array
+    {
+        return [...$product->only(['clasa', 'grupa', 'art']), 'gest' => config('erp.stock_gest')];
+    }
+
+    /**
+     * @param  string  $unclosedSales  Already sold, but still in the ERP stock
+     */
+    private function isEnough(?ProductStock $stock, string $quantity, string $unclosedSales): bool
+    {
+        return $stock !== null && bccomp(bcsub($stock->disponibil ?? '0', $unclosedSales, 3), $quantity, 3) >= 0;
+    }
+
+    /**
+     * Takes the ordered quantities out of the warehouse, oldest stock layers first.
+     *
+     * @param  list<array<string, mixed>>  $items
+     * @param  Collection<int, Product>  $products
+     * @return string What the products cost the shop
+     */
+    private function takeFromStock(array $items, Collection $products): string
+    {
+        $quantities = $this->quantities($items);
+
+        // Read before the stock: if a register is closed in between, its sales are subtracted
+        // twice and the order may be refused, but never accepted without enough stock.
+        $unclosedSales = $this->unclosedSales(array_keys($quantities));
+
         $cost = '0';
         $errors = [];
 
         foreach ($quantities as $idprod => $quantity) {
-            $productCost = $this->takeProductFromStock($products->find($idprod), $quantity);
+            $productCost = $this->takeProductFromStock($products->find($idprod), $quantity, $unclosedSales[$idprod] ?? '0');
 
             if ($productCost === null) {
-                foreach ($items as $index => $item) {
-                    if ((int) $item['idprod'] === $idprod) {
-                        $errors["produse.{$index}.cant"] = 'There is not enough stock for this product.';
-                    }
-                }
+                $errors += $this->stockErrors($items, $idprod);
             }
 
             $cost = bcadd($cost, $productCost ?? '0', 7);
@@ -126,15 +237,34 @@ class OrderService
     }
 
     /**
+     * What the registers sold and the ERP has not taken out of the stock yet, by product id.
+     *
+     * @param  list<int>  $productIds
+     * @return array<int, string>
+     */
+    private function unclosedSales(array $productIds): array
+    {
+        return ReceiptItem::query()
+            ->unclosed()
+            ->join('dbo.genprod', 'dbo.genprod.art', '=', 'dbo.trzdetcf.art')
+            ->whereIn('dbo.genprod.idprod', $productIds)
+            ->groupBy('dbo.genprod.idprod')
+            ->selectRaw('dbo.genprod.idprod, sum(dbo.trzdetcf.cant) as sold')
+            ->pluck('sold', 'idprod')
+            ->all();
+    }
+
+    /**
+     * @param  string  $unclosedSales  Already sold, but still in the ERP stock; the ERP takes it out
      * @return string|null The cost, or null if there is not enough stock
      */
-    private function takeProductFromStock(Product $product, string $quantity): ?string
+    private function takeProductFromStock(Product $product, string $quantity, string $unclosedSales): ?string
     {
-        $key = [...$product->only(['clasa', 'grupa', 'art']), 'gest' => config('erp.stock_gest')];
+        $key = $this->stockKey($product);
 
         $stock = ProductStock::query()->lock(self::ROW_LOCK)->where($key)->first();
 
-        if (! $stock || bccomp($stock->disponibil ?? '0', $quantity, 3) < 0) {
+        if (! $this->isEnough($stock, $quantity, $unclosedSales)) {
             return null;
         }
 
@@ -204,25 +334,45 @@ class OrderService
     }
 
     /**
+     * The net value, VAT and total of the lines.
+     *
+     * @param  list<array<string, mixed>>  $lines
+     * @return array{stotalron: string, tva: string, totalron: string}
+     */
+    private function totals(array $lines): array
+    {
+        $net = array_reduce($lines, fn (string $sum, array $line): string => bcadd($sum, $line['valoare'], 2), '0');
+        $vat = array_reduce($lines, fn (string $sum, array $line): string => bcadd($sum, $line['tva'], 2), '0');
+
+        return ['stotalron' => $net, 'tva' => $vat, 'totalron' => bcadd($net, $vat, 2)];
+    }
+
+    /**
+     * The clients in the ERP that match the order, oldest first.
+     *
+     * @param  array<string, mixed>  $data
+     * @return Builder<Client>
+     */
+    private function clientQuery(array $data): Builder
+    {
+        return Client::query()
+            ->when(
+                (bool) $data['pj'],
+                fn ($query) => $query->companyWithTaxNumber($data['cnpcui']),
+                fn ($query) => $query->where('pj', false)->where('email', $data['email']),
+            )
+            ->orderBy('idcl');
+    }
+
+    /**
      * An existing client keeps the details from the ERP.
      *
      * @param  array<string, mixed>  $data
      */
     private function findOrRegisterClient(array $data): Client
     {
-        $isCompany = (bool) $data['pj'];
-
-        $existing = Client::query()
-            ->lock(self::ROW_LOCK)
-            ->when(
-                $isCompany,
-                fn ($query) => $query->companyWithTaxNumber($data['cnpcui']),
-                fn ($query) => $query->where('pj', false)->where('email', $data['email']),
-            )
-            ->orderBy('idcl')
-            ->first();
-
-        return $existing ?? $this->registerClient($data, $isCompany);
+        return $this->clientQuery($data)->lock(self::ROW_LOCK)->first()
+            ?? $this->registerClient($data, (bool) $data['pj']);
     }
 
     /**
@@ -292,9 +442,8 @@ class OrderService
         $warehouse = config('erp.stock_gest');
         $now = now();
 
-        $net = array_reduce($lines, fn (string $sum, array $line): string => bcadd($sum, $line['valoare'], 2), '0');
-        $vat = array_reduce($lines, fn (string $sum, array $line): string => bcadd($sum, $line['tva'], 2), '0');
-        $total = bcadd($net, $vat, 2);
+        $totals = $this->totals($lines);
+        $total = $totals['totalron'];
         $balance = $client->soldcurent ?? '0';
 
         $blank = array_fill_keys(['nrfactfisc', 'nume', 'cnp', 'ciserie', 'cinr', 'cipol', 'auto', 'nrauto', 'nrseg', 'com', 'userlogin'], '');
@@ -305,11 +454,9 @@ class OrderService
             'nrdep' => 1,
             'nrgest' => $warehouse,
             'idcl' => $client->idcl,
-            'stotalron' => $net,
-            'tva' => $vat,
+            ...$totals,
             // Not a rate: the ERP writes 24 on every invoice; the real rates are on the lines.
             'cotatva' => 24,
-            'totalron' => $total,
             'sold' => $total,
             'itotalron' => 0,
             'modp' => 'Numerar',

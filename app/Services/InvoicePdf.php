@@ -17,7 +17,7 @@ class InvoicePdf
     {
         return Pdf::setPaper('a4')
             // Embed only the used characters; the whole font would add over 1 MB to each email.
-            ->setOption(['default_font' => 'DejaVu Sans', 'enable_font_subsetting' => true])
+            ->setOption(['enable_font_subsetting' => true])
             ->loadView('pdf.invoice', ['invoice' => $invoice->loadDetails()])
             ->output();
     }

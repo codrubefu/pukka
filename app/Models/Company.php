@@ -14,7 +14,8 @@ use Illuminate\Database\Eloquent\Model;
 class Company extends Model
 {
     public const INVOICE_COLUMNS = [
-        'idfirma', 'den', 'cnpcui', 'nrc', 'capitalsoc', 'adresa1', 'oras', 'judet', 'tel', 'email', 'banca1', 'iban1', 'tvainc',
+        'idfirma', 'den', 'cnpcui', 'nrc', 'capitalsoc', 'adresa1', 'adresa2', 'oras', 'judet', 'tel', 'fax', 'email',
+        'banca1', 'iban1', 'banca2', 'iban2', 'serie', 'endfact1', 'tvainc',
     ];
 
     protected $table = 'dbo.company';
@@ -29,7 +30,7 @@ class Company extends Model
     protected function casts(): array
     {
         return [
-            ...array_fill_keys(['den', 'cnpcui', 'nrc', 'capitalsoc', 'adresa1', 'oras', 'judet', 'tel', 'email', 'banca1', 'iban1'], RightTrimmed::class),
+            ...array_fill_keys(self::INVOICE_COLUMNS, RightTrimmed::class),
             'idfirma' => 'integer',
             'tvainc' => 'boolean',
         ];

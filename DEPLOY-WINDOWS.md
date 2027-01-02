@@ -139,6 +139,7 @@ CREATE USER pukka_app FOR LOGIN pukka_app;
 GRANT SELECT ON dbo.genprod  TO pukka_app;
 GRANT SELECT ON dbo.pret     TO pukka_app;
 GRANT SELECT ON dbo.detprod  TO pukka_app;
+GRANT SELECT ON dbo.trzdetcf TO pukka_app;
 GRANT SELECT ON dbo.clsprod  TO pukka_app;
 GRANT SELECT ON dbo.clsgrp   TO pukka_app;
 GRANT SELECT ON dbo.grpprod  TO pukka_app;
@@ -155,8 +156,10 @@ GRANT UPDATE (cantout, [data]) ON dbo.stoccost TO pukka_app;
 GRANT SELECT                  ON dbo.gest       TO pukka_app;
 GRANT UPDATE (nrf)            ON dbo.gest       TO pukka_app;
 -- Vânzătorul de pe factura PDF. Doar aceste coloane: tabela conține și parole.
-GRANT SELECT (idfirma, den, cnpcui, nrc, capitalsoc, adresa1, oras, judet, tel, email, banca1, iban1, tvainc)
+GRANT SELECT (idfirma, den, cnpcui, nrc, capitalsoc, adresa1, adresa2, oras, judet, tel, fax, email, banca1, iban1, banca2, iban2, serie, endfact1, tvainc)
   ON dbo.company TO pukka_app;
+-- Persoana care emite factura.
+GRANT SELECT (idpersonal, nume, prenume, cnp) ON dbo.personal TO pukka_app;
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON dbo.api_users                  TO pukka_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON dbo.api_personal_access_tokens TO pukka_app;

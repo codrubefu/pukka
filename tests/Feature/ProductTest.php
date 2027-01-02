@@ -5,6 +5,7 @@ use App\Models\Product;
 use App\Models\ProductBarcode;
 use App\Models\ProductPrice;
 use App\Models\ProductStock;
+use App\Models\ReceiptItem;
 use App\Models\Subcategory;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
@@ -76,6 +77,18 @@ beforeEach(function () {
         iddetprod numeric(18,0) IDENTITY(1,1) NOT NULL,
         disponibil AS ([stoc]-[rezervat]),
         CONSTRAINT PK_detprod PRIMARY KEY (iddetprod)
+    )');
+
+    DB::statement('CREATE TABLE dbo.trzdetcf (
+        idfirma numeric(18,0) DEFAULT 1 NULL,
+        nrbonf numeric(18,0) NULL,
+        casa int NULL,
+        art char(30) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
+        cant numeric(10,3) NULL,
+        [data] datetime NULL,
+        idtrzf numeric(18,0) IDENTITY(1,1) NOT NULL,
+        inchidzi bit DEFAULT 0 NULL,
+        CONSTRAINT PK_trzdetcf PRIMARY KEY (idtrzf)
     )');
 
     DB::statement('CREATE TABLE dbo.clsprod (
@@ -290,6 +303,32 @@ test('subtracts reservations from the stock and keeps negative values', function
     'negative' => [-3, 0, '-3.000'],
 ]);
 
+test('subtracts the sales of unclosed registers from the stock on every product route', function () {
+    Sanctum::actingAs(User::factory()->create());
+
+    [$product, $other] = Product::factory()->count(2)->create();
+    ProductStock::factory()->forProduct($product)->create(['stoc' => 20, 'rezervat' => 1]);
+    ProductStock::factory()->forProduct($other)->create(['stoc' => 7]);
+    ReceiptItem::factory()->forProduct($product)->create(['cant' => 2.5]);
+    ReceiptItem::factory()->forProduct($product)->create(['cant' => 4, 'casa' => 2, 'data' => now()->subDays(5)]);
+    ReceiptItem::factory()->forProduct($product)->create(['cant' => -1]);
+    ReceiptItem::factory()->forProduct($product)->closed()->create(['cant' => 8]);
+
+    $this->getJson('/api/v1/products')->assertOk()->assertJsonPath('data.*.stoc', ['13.500', '7.000']);
+    $this->getJson("/api/v1/products/{$product->idprod}")->assertOk()->assertJsonPath('data.stoc', '13.500');
+    $this->getJson("/api/v1/products/stock/{$product->idprod}")->assertOk()->assertExactJson(['data' => ['stoc' => '13.500']]);
+});
+
+test('lists a negative stock when the registers sold more than there is', function () {
+    Sanctum::actingAs(User::factory()->create());
+
+    $product = Product::factory()->create();
+    ProductStock::factory()->forProduct($product)->create(['stoc' => 1]);
+    ReceiptItem::factory()->forProduct($product)->create(['cant' => 3]);
+
+    $this->getJson('/api/v1/products')->assertOk()->assertJsonPath('data.0.stoc', '-2.000');
+});
+
 test('keeps stock apart for products that differ only by one key column', function (string $column) {
     Sanctum::actingAs(User::factory()->create());
 
@@ -384,6 +423,23 @@ test('the stock filter lists only products with more than 1 available in the sho
     $this->getJson('/api/v1/products?stoc=1')
         ->assertOk()
         ->assertJsonPath('data.*.idprod', [$match->idprod])
+        ->assertJsonPath('meta.total', 1);
+});
+
+test('the stock filter leaves out products sold down to 1 by unclosed registers', function () {
+    Sanctum::actingAs(User::factory()->create());
+
+    [$match, $soldOut] = Product::factory()->count(2)->create();
+
+    foreach ([[$match, 3.999], [$soldOut, 4]] as [$product, $sold]) {
+        ProductStock::factory()->forProduct($product)->create(['stoc' => 5]);
+        ReceiptItem::factory()->forProduct($product)->create(['cant' => $sold]);
+    }
+
+    $this->getJson('/api/v1/products?stoc=1')
+        ->assertOk()
+        ->assertJsonPath('data.*.idprod', [$match->idprod])
+        ->assertJsonPath('data.0.stoc', '1.001')
         ->assertJsonPath('meta.total', 1);
 });
 

@@ -6,6 +6,7 @@ use App\Models\Client;
 use App\Models\Invoice;
 use App\Models\Product;
 use App\Models\ProductStock;
+use App\Models\ReceiptItem;
 use App\Models\StockCost;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
@@ -45,6 +46,18 @@ beforeEach(function () {
         iddetprod numeric(18,0) IDENTITY(1,1) NOT NULL,
         disponibil AS ([stoc]-[rezervat]),
         CONSTRAINT PK_detprod PRIMARY KEY (iddetprod)
+    )');
+
+    DB::statement('CREATE TABLE dbo.trzdetcf (
+        idfirma numeric(18,0) DEFAULT 1 NULL,
+        nrbonf numeric(18,0) NULL,
+        casa int NULL,
+        art char(30) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
+        cant numeric(10,3) NULL,
+        [data] datetime NULL,
+        idtrzf numeric(18,0) IDENTITY(1,1) NOT NULL,
+        inchidzi bit DEFAULT 0 NULL,
+        CONSTRAINT PK_trzdetcf PRIMARY KEY (idtrzf)
     )');
 
     DB::statement('CREATE TABLE dbo.stoccost (
@@ -142,6 +155,8 @@ beforeEach(function () {
         idfirma numeric(18,0) NOT NULL, cnpcui nvarchar(50) NULL, den nvarchar(150) NULL, adresa1 nvarchar(150) NULL,
         oras nvarchar(50) NULL, judet nvarchar(50) NULL, tel nvarchar(50) NULL, email nvarchar(100) NULL,
         nrc nvarchar(50) NULL, capitalsoc nvarchar(20) NULL, banca1 nvarchar(50) NULL, iban1 nvarchar(50) NULL,
+        adresa2 nvarchar(150) NULL, fax nvarchar(50) NULL, banca2 nvarchar(50) NULL, iban2 nvarchar(50) NULL,
+        serie nvarchar(50) NULL, endfact1 nvarchar(1000) NULL,
         tvainc bit NULL, smtppass nvarchar(50) NULL,
         CONSTRAINT PK_company PRIMARY KEY (idfirma)
     )');
@@ -149,7 +164,14 @@ beforeEach(function () {
         'idfirma' => 1, 'cnpcui' => 'RO99999999 ', 'den' => 'VÂNZĂTOR ȘI FIII SRL', 'adresa1' => 'Str. Magazinului 7',
         'oras' => 'BUCURESTI', 'judet' => 'Bucuresti-Sector5   ', 'nrc' => 'J40/1/2018', 'capitalsoc' => '200',
         'banca1' => 'BANCA TEST', 'iban1' => 'RO49TEST1234567812345678', 'tvainc' => false, 'smtppass' => 'secret',
+        'adresa2' => 'Str. Punctului 9', 'serie' => 'TST', 'endfact1' => 'Certificat de TEST',
     ]);
+
+    DB::statement('CREATE TABLE dbo.personal (
+        idpersonal numeric(18,0) NOT NULL, nume varchar(60) NULL, prenume varchar(60) NULL, cnp varchar(60) NULL,
+        CONSTRAINT PK_personal PRIMARY KEY (idpersonal)
+    )');
+    DB::table('dbo.personal')->insert(['idpersonal' => 8, 'nume' => 'Ionescu', 'prenume' => 'Maria', 'cnp' => '2000000000001']);
 
     // Like production: an order only stores its emails, the worker sends them.
     config(['queue.default' => 'database', 'erp.order_admin_emails' => ['admin1@example.com', 'admin2@example.com']]);
@@ -351,6 +373,12 @@ test('an order without enough stock writes nothing and uses no invoice number', 
 
         return $product;
     }],
+    'sold by unclosed registers' => [function () {
+        $product = stockedProduct([10]);
+        ReceiptItem::factory()->forProduct($product)->count(2)->create(['cant' => 3]);
+
+        return $product;
+    }],
     'no stock row' => [fn () => Product::factory()->create()],
     'layers below the stock' => [function () {
         $product = stockedProduct([10]);
@@ -359,6 +387,19 @@ test('an order without enough stock writes nothing and uses no invoice number', 
         return $product;
     }],
 ]);
+
+test('an order can take all that unclosed registers left and writes off only its own quantity', function () {
+    Sanctum::actingAs(User::factory()->create());
+    $product = stockedProduct([10]);
+    ReceiptItem::factory()->forProduct($product)->create(['cant' => 6]);
+    ReceiptItem::factory()->forProduct($product)->closed()->create(['cant' => 9]);
+
+    $this->postJson('/api/v1/orders', orderPayload([
+        ['idprod' => $product->idprod, 'cant' => 4, 'pret' => 10],
+    ]))->assertCreated();
+
+    $this->assertDatabaseHas('dbo.detprod', ['art' => $product->art, 'stoc' => 6]);
+});
 
 test('rejects unknown and inactive products', function () {
     Sanctum::actingAs(User::factory()->create());
@@ -429,7 +470,95 @@ test('accepts every payment method', function (string $method) {
         ...orderPayload([['idprod' => $product->idprod, 'cant' => 1, 'pret' => 10]]),
         'payment_method' => $method,
     ])->assertCreated();
-})->with(['card', 'payment_on_delivery', 'inshop']);
+})->with(['card', 'payment_on_delivery', 'on_shop']);
+
+test('an in-shop order is answered with its totals but writes nothing to the ERP', function () {
+    Mail::fake();
+    Sanctum::actingAs(User::factory()->create());
+    $product = stockedProduct([10], ['clasa' => 'LACTATE', 'grupa' => 'IAURT', 'art' => 'SKYR BIO', 'tax1' => 0, 'tax2' => 0.11]);
+
+    $response = $this->postJson('/api/v1/orders', [
+        ...orderPayload([['idprod' => $product->idprod, 'cant' => 1.252, 'pret' => 18]]),
+        'payment_method' => 'on_shop',
+    ])->assertCreated();
+
+    expect($response->json('data'))->toBe([
+        'nrfact' => null,
+        'nrfactspec' => null,
+        'nrcmd' => 'WEB-1001',
+        'idcl' => null,
+        'stotalron' => '20.31',
+        'tva' => '2.23',
+        'totalron' => '22.54',
+        'produse' => [
+            ['clasa' => 'LACTATE', 'grupa' => 'IAURT', 'art' => 'SKYR BIO', 'cant' => '1.252', 'preturon' => '16.2162', 'cotatva' => '0.11', 'valoare' => '20.31', 'tva' => '2.23'],
+        ],
+    ]);
+
+    $this->assertDatabaseEmpty('dbo.client');
+    $this->assertDatabaseEmpty('dbo.trzfact');
+    $this->assertDatabaseEmpty('dbo.trzdetfact');
+    $this->assertDatabaseHas('dbo.detprod', ['art' => 'SKYR BIO', 'stoc' => 10]);
+    $this->assertDatabaseHas('dbo.stoccost', ['art' => 'SKYR BIO', 'cantstoc' => 10]);
+    expect(lastInvoiceNumber())->toBe(1698);
+});
+
+test('the worker sends an in-shop order to the client and to all admins without an invoice', function () {
+    Sanctum::actingAs(User::factory()->create());
+    $product = stockedProduct([10], ['art' => 'SKYR BIO', 'um' => 'KGR']);
+
+    $this->postJson('/api/v1/orders', [
+        ...orderPayload([['idprod' => $product->idprod, 'cant' => 1.252, 'pret' => 18]], ['tel' => '0700000000']),
+        'payment_method' => 'on_shop',
+    ])->assertCreated();
+    $this->artisan('queue:work', ['--stop-when-empty' => true])->assertSuccessful();
+
+    $this->assertDatabaseEmpty('dbo.api_failed_jobs');
+    $emails = Mail::mailer()->getSymfonyTransport()->messages()->map(fn ($message) => $message->getOriginalMessage());
+
+    expect($emails->map(fn ($email) => array_map(fn ($address) => $address->getAddress(), $email->getTo()))->all())
+        ->toBe([['ana@example.com'], ['admin1@example.com', 'admin2@example.com']])
+        ->and($emails[1]->getHtmlBody())->toContain('0700000000');
+
+    foreach ($emails as $email) {
+        expect($email->getAttachments())->toBeEmpty()
+            ->and($email->getHtmlBody())
+            ->toContain('Ana Popescu', 'WEB-1001', 'SKYR BIO', '1,252 KGR', '22,54', 'VÂNZĂTOR ȘI FIII SRL')
+            ->not->toContain('Factura');
+    }
+});
+
+test('an in-shop order emails a known company at its ERP address and leaves its balance alone', function () {
+    Mail::fake();
+    Sanctum::actingAs(User::factory()->create());
+    $product = stockedProduct();
+    $client = Client::factory()->company()->create(['cnpcui' => 'RO12345678', 'email' => 'firma@example.com', 'soldcurent' => 5]);
+
+    $this->postJson('/api/v1/orders', [
+        ...orderPayload([['idprod' => $product->idprod, 'cant' => 1, 'pret' => 10]], companyData('RO12345678')),
+        'payment_method' => 'on_shop',
+    ])->assertCreated()->assertJsonPath('data.idcl', $client->idcl);
+
+    Mail::assertQueued(OrderConfirmation::class, fn (OrderConfirmation $mail) => $mail->hasTo('firma@example.com'));
+    $this->assertDatabaseHas('dbo.client', ['idcl' => $client->idcl, 'soldcurent' => 5]);
+});
+
+test('an in-shop order without enough stock is rejected and not emailed', function () {
+    Mail::fake();
+    Sanctum::actingAs(User::factory()->create());
+    $product = stockedProduct([10]);
+    ReceiptItem::factory()->forProduct($product)->create(['cant' => 6]);
+
+    $this->postJson('/api/v1/orders', [
+        ...orderPayload([
+            ['idprod' => $product->idprod, 'cant' => 3, 'pret' => 10],
+            ['idprod' => $product->idprod, 'cant' => 2, 'pret' => 10],
+        ]),
+        'payment_method' => 'on_shop',
+    ])->assertUnprocessable()->assertOnlyJsonValidationErrors(['produse.0.cant', 'produse.1.cant']);
+
+    Mail::assertNothingQueued();
+});
 
 test('a company needs a tax number containing digits', function (?string $cui) {
     Sanctum::actingAs(User::factory()->create());
@@ -550,20 +679,32 @@ test('the invoice shows the seller, the buyer, the lines and the totals', functi
 
     // 1.252 x 18 = 22.54 with 11% VAT; 1000 x 1.65 = 1650.00 with 21% VAT.
     $this->view('pdf.invoice', ['invoice' => $invoice->loadDetails()])
-        ->assertSeeInOrder(['FA120260101699', '28.12.2026', 'WEB-1001'])
-        ->assertSeeInOrder(['VÂNZĂTOR ȘI FIII SRL', 'RO99999999', 'J40/1/2018', 'RO49TEST1234567812345678'])
-        ->assertSeeInOrder(['Brânză & Țuică SRL', 'RO12345678', 'J40/5/2020', 'Str. Exemplu 1', 'Bucuresti-Sector1', 'Str. Livrare 2'])
-        ->assertSeeInOrder(['SKYR BIO', 'KGR', '1,252', '16,2162', '11%', '20,31', '2,23'])
-        ->assertSeeInOrder(['SACOSA BIO', 'BUC', '1.000', '1,3636', '21%', '1.363,64', '286,36'])
-        ->assertSeeInOrder(['TVA 11%', '20,31', '2,23', 'TVA 21%', '1.363,64', '286,36'])
-        ->assertSeeInOrder(['1.383,95', '288,59', '1.672,54'])
+        ->assertSeeInOrder(['VÂNZĂTOR ȘI FIII SRL', 'Str. Magazinului 7', 'RO99999999', 'J40/1/2018', 'RO49TEST1234567812345678', 'Str. Punctului 9'])
+        ->assertSeeInOrder(['TST', 'FA120260101699', '28-Dec-2026', 'Scadent la:', '28-Dec-2026'])
+        ->assertSeeInOrder(['Brânză & Țuică SRL', 'J40/5/2020', 'RO12345678', 'Str. Exemplu 1', 'Bucuresti-Sector1', 'Str. Livrare 2'])
+        ->assertSeeInOrder(['SKYR BIO', 'KGR', '1.252', '16.2162', '11%', '20.31', '2.23'])
+        ->assertSeeInOrder(['SACOSA BIO', 'BUC', '1000.00', '1.3636', '21%', '1363.64', '286.36'])
+        ->assertSeeInOrder(['Certificat de TEST', 'Ionescu Maria', '2000000000001'])
+        ->assertSeeInOrder(['TVA 21 %', 'TVA 11 %', 'TVA 19 %', 'TVA 0 %'])
+        ->assertSeeInOrder(['1383.95', '288.59', '1363.64', '286.36', '20.31', '2.23', '1672.54', 'Page 1 of 1'])
         ->assertDontSee('TVA la încasare');
 });
 
-test('the invoice leaves out the tax number of a person who gave none', function () {
-    $this->view('pdf.invoice', ['invoice' => placedInvoice()->loadDetails()])
-        ->assertSee('Ana Popescu')
-        ->assertDontSee('0000000000000');
+test('a long invoice continues on a second page, with the totals only there', function () {
+    $invoice = placedInvoice()->loadDetails();
+    $invoice->setRelation('items', $invoice->items->pad(32, $invoice->items->first()));
+
+    $html = (string) $this->view('pdf.invoice', ['invoice' => $invoice]);
+
+    expect(substr_count($html, '1672.54'))->toBe(1);
+    $this->view('pdf.invoice', ['invoice' => $invoice])->assertSeeInOrder(['Page 1 of 2', '1672.54', 'Page 2 of 2']);
+});
+
+test('the invoice also lists a VAT rate that the ERP layout does not have', function () {
+    $invoice = placedInvoice()->loadDetails();
+    $invoice->items->first()->cotatva = '0.09';
+
+    $this->view('pdf.invoice', ['invoice' => $invoice])->assertSeeInOrder(['TVA 0 %', 'TVA 9 %', '20.31', '2.23']);
 });
 
 test('the invoice says when the seller pays VAT on collection', function () {

@@ -19,6 +19,9 @@ class Product extends Model
     /** @use HasFactory<ProductFactory> */
     use HasFactory;
 
+    /** Available stock minus the unclosed sales; needs joinUnclosedSales() in the outer query. */
+    private const CURRENT_STOCK = 'dbo.detprod.disponibil - isnull(unclosed_sales.sold_cant, 0)';
+
     protected $table = 'dbo.genprod';
 
     protected $primaryKey = 'idprod';
@@ -87,11 +90,14 @@ class Product extends Model
     #[Scope]
     protected function inStock(Builder $query): void
     {
-        $query->whereExists($this->warehouseStock()->where('dbo.detprod.disponibil', '>', 1));
+        $this->joinUnclosedSales($query);
+
+        $query->whereExists($this->warehouseStock()->whereRaw(self::CURRENT_STOCK.' > 1'));
     }
 
     /**
      * Adds the available stock as "stoc", in the same query to save a round trip.
+     * It can be negative: the registers can sell more than the ERP has in stock.
      * It is null for a product without a row in the configured warehouse.
      *
      * @param  Builder<Product>  $query
@@ -99,7 +105,27 @@ class Product extends Model
     #[Scope]
     protected function withStock(Builder $query): void
     {
-        $query->addSelect(['stoc' => $this->warehouseStock()->select('dbo.detprod.disponibil')->limit(1)]);
+        $this->joinUnclosedSales($query);
+
+        $query->addSelect(['stoc' => $this->warehouseStock()->selectRaw(self::CURRENT_STOCK)->limit(1)]);
+    }
+
+    /**
+     * Joins what each product sold on receipts the ERP has not taken out of the stock yet.
+     *
+     * The sales are added up once for all products: dbo.trzdetcf has no index for them, so
+     * a subquery per product would read the whole table for each one.
+     *
+     * @param  Builder<Product>  $query
+     */
+    private function joinUnclosedSales(Builder $query): void
+    {
+        $sales = ReceiptItem::query()
+            ->unclosed()
+            ->selectRaw('art as sold_art, sum(cant) as sold_cant')
+            ->groupBy('art');
+
+        $query->leftJoinSub($sales, 'unclosed_sales', 'unclosed_sales.sold_art', '=', 'dbo.genprod.art');
     }
 
     /**

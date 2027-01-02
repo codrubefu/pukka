@@ -45,6 +45,16 @@ class Invoice extends Model
     }
 
     /**
+     * The person who issued the invoice.
+     *
+     * @return BelongsTo<Employee, $this>
+     */
+    public function issuer(): BelongsTo
+    {
+        return $this->belongsTo(Employee::class, 'idpers', 'idpersonal')->select(Employee::INVOICE_COLUMNS);
+    }
+
+    /**
      * Only invoices of orders placed through the API, not the ones made in the ERP.
      *
      * @param  Builder<Invoice>  $query
@@ -60,7 +70,7 @@ class Invoice extends Model
      */
     public function loadDetails(): static
     {
-        return $this->loadMissing(['company', 'client.county', 'items' => fn ($query) => $query->withUnit()]);
+        return $this->loadMissing(['company', 'issuer', 'client.county', 'items' => fn ($query) => $query->withUnit()]);
     }
 
     /**

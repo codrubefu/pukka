@@ -77,7 +77,7 @@ All endpoints are under `/api/v1`. Everything except `login` requires `Authoriza
 
 `/products` accepts these optional filters, combined with AND: `idclasa` and `idgrupa` (ids from `/categories`), `clasa` and `grupa` (exact names, case-insensitive), `stoc` (`1` = only products whose `stoc` is greater than 1, `0` = all products, same as leaving it out). An unknown class or group returns an empty list; an invalid or empty one returns 422.
 
-`stoc` is the available stock (`dbo.detprod.disponibil`) in the shop warehouse only, set by `ERP_STOCK_GEST` (default 1). Damaged and expired goods are kept in other warehouses and are not included.
+`stoc` is the available stock (`dbo.detprod.disponibil`) in the shop warehouse only, set by `ERP_STOCK_GEST` (default 1), minus the receipt lines the ERP has not taken out of the stock yet (`dbo.trzdetcf` with `inchidzi = 0`, from any day). It can be negative. Damaged and expired goods are kept in other warehouses and are not included.
 
 `upc` lists every code of the product in `dbo.upc` that has 8, 12, 13 or 14 digits, with those marked internal (`codint`) last. Shorter shop codes are left out; a product without an EAN has `[]`.
 
@@ -85,7 +85,7 @@ Two things can be slightly out of date: the `/products` total (`meta.total`, `me
 
 ### Orders
 
-`POST /orders` **writes to the ERP**: every new order is a real invoice (`dbo.trzfact`, series `FA`), numbered from `dbo.gest.nrf`. No cash receipt is made. Everything is written in one transaction, so a rejected order changes nothing and uses no invoice number.
+`POST /orders` **writes to the ERP**: every new order, except `on_shop` ones, is a real invoice (`dbo.trzfact`, series `FA`), numbered from `dbo.gest.nrf`. No cash receipt is made. Everything is written in one transaction, so a rejected order changes nothing and uses no invoice number.
 
 ```json
 {
@@ -100,22 +100,23 @@ Two things can be slightly out of date: the `/products` total (`meta.total`, `me
 ```
 
 - `nrcmd` is the order number in the shop. Sending it again returns the first invoice with 200 instead of 201 and changes nothing, so a failed request can be retried safely.
-- `payment_method` is required: `card`, `payment_on_delivery` or `inshop`. For now it is only validated, not saved in the ERP.
+- `payment_method` is required: `card`, `payment_on_delivery` or `on_shop`. It is not saved in the ERP.
+- With `on_shop` **nothing is written to the ERP**: no client, invoice or stock change. Products and stock are still checked, and the two emails are sent without an invoice. The answer is 201 with `nrfact` and `nrfactspec` `null`, and the order cannot be read later. As nothing is saved, sending the same `nrcmd` again sends the emails again.
 - Companies (`pj: true`) are found by `cnpcui`, with or without `RO`; people by `email`. An existing client keeps the details from the ERP.
 - `pret` is the final unit price in RON, VAT included. It is **not** compared with the ERP prices.
-- Too little stock in the `ERP_STOCK_GEST` warehouse, or an unknown or inactive product, returns 422.
+- Too little stock in the `ERP_STOCK_GEST` warehouse (the same `stoc` as in `/products`), or an unknown or inactive product, returns 422.
 - The invoice is unpaid; payments are recorded in the ERP. `ERP_ORDER_COMPID` and `ERP_INVOICE_PERSON` set the station and the issuing person written on it.
 
 Any API user can create orders, and can read every order placed through the API. Invoices made in the ERP cannot be read.
 
 #### Order emails
 
-A new order sends two emails, both in Romanian and with the invoice attached as a PDF built from the ERP data (the seller comes from `dbo.company`):
+A new order sends two emails, both in Romanian and, except for `on_shop`, with the invoice attached as a PDF built from the ERP data (the seller comes from `dbo.company`, the issuing person from `dbo.personal`), laid out like the invoice the ERP prints:
 
 - to the client: what was ordered. It goes to `client.email` from the order, or else to the email in the ERP. Without a valid address the client gets nothing.
 - to all addresses in `ORDER_ADMIN_EMAILS` (comma separated).
 
-Sending the same `nrcmd` again sends no emails. The emails are saved in the queue (`dbo.api_jobs`) in the same transaction as the invoice, and the scheduler sends them within about a minute, with up to 5 attempts. Keep `QUEUE_CONNECTION=database`: with `sync`, a mail server error would reject the order. `MAIL_MAILER=log` only writes the emails to the log.
+Sending the same `nrcmd` again sends no emails (except for `on_shop`). The emails are saved in the queue (`dbo.api_jobs`) in the same transaction as the invoice, and the scheduler sends them within about a minute, with up to 5 attempts. Keep `QUEUE_CONNECTION=database`: with `sync`, a mail server error would reject the order. `MAIL_MAILER=log` only writes the emails to the log.
 
 The PDF does not replace reporting the invoice to e-Factura (ANAF).
 

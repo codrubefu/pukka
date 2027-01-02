@@ -15,7 +15,7 @@ use OpenApi\Attributes as OA;
 #[OA\Schema(
     schema: 'ProductStock',
     properties: [
-        new OA\Property(property: 'stoc', type: 'string', example: '12.000', description: 'Available shop stock (stock minus reservations), decimal as string; can be negative'),
+        new OA\Property(property: 'stoc', type: 'string', example: '12.000', description: 'Available shop stock (stock minus reservations and sales of registers not closed yet), decimal as string; can be negative'),
     ],
 )]
 class ProductStockResource extends JsonResource

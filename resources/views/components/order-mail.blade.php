@@ -22,7 +22,9 @@
 **Adresa de livrare:** {{ $invoice->adrliv }}
 
 @endif
+@if ($invoice->exists)
 Factura {{ $invoice->nrfactspec }} este atașată în format PDF.
+@endif
 
 <x-slot:footer>
 <x-mail::footer>

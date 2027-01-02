@@ -45,11 +45,6 @@ class Client extends Model
         return trim("{$this->prenume} {$this->den}");
     }
 
-    public function hasTaxNumber(): bool
-    {
-        return filled($this->cnpcui) && $this->cnpcui !== self::NO_CNP;
-    }
-
     /**
      * Companies with this tax number. The ERP holds it as "123", "RO123" or "RO 123".
      *

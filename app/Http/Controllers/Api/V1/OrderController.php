@@ -8,6 +8,7 @@ use App\Http\Resources\OrderResource;
 use App\Models\Invoice;
 use App\Services\InvoicePdf;
 use App\Services\OrderService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Response;
 use OpenApi\Attributes as OA;
 
@@ -44,15 +45,19 @@ class OrderController extends Controller
             ],
         )),
         responses: [
-            new OA\Response(response: 201, description: 'Invoice created', content: new OA\JsonContent(properties: [new OA\Property(property: 'data', ref: '#/components/schemas/Order')])),
+            new OA\Response(response: 201, description: 'Invoice created, or in-shop order emailed (nothing is saved; nrfact and nrfactspec are null)', content: new OA\JsonContent(properties: [new OA\Property(property: 'data', ref: '#/components/schemas/Order')])),
             new OA\Response(response: 200, description: 'This order number was already invoiced; nothing was changed', content: new OA\JsonContent(properties: [new OA\Property(property: 'data', ref: '#/components/schemas/Order')])),
             new OA\Response(response: 401, ref: '#/components/responses/Unauthenticated'),
             new OA\Response(response: 422, ref: '#/components/responses/ValidationFailed'),
             new OA\Response(response: 429, ref: '#/components/responses/TooManyRequests'),
         ],
     )]
-    public function store(StoreOrderRequest $request, OrderService $orders): OrderResource
+    public function store(StoreOrderRequest $request, OrderService $orders): OrderResource|JsonResponse
     {
+        if ($request->validated('payment_method') === 'on_shop') {
+            return (new OrderResource($orders->notifyInShop($request->validated())))->response()->setStatusCode(Response::HTTP_CREATED);
+        }
+
         // The resource answers 201 for a new invoice and 200 for an existing one.
         return new OrderResource($orders->place($request->validated())->load('items'));
     }

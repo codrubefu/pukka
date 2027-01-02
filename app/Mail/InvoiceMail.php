@@ -11,11 +11,14 @@ use Illuminate\Mail\Mailables\Attachment;
 use Illuminate\Queue\SerializesModels;
 
 /**
- * Email about a new order, with its invoice attached as PDF.
+ * Email about a new order, with its invoice attached as PDF. An in-shop order has no
+ * invoice in the ERP: its invoice is not saved and nothing is attached.
  */
 abstract class InvoiceMail extends Mailable implements ShouldQueue
 {
-    use Queueable, SerializesModels;
+    use Queueable, SerializesModels {
+        getSerializedPropertyValue as private getSerializedModelValue;
+    }
 
     public int $tries = 5;
 
@@ -29,9 +32,23 @@ abstract class InvoiceMail extends Mailable implements ShouldQueue
      */
     public function attachments(): array
     {
+        if (! $this->invoice->exists) {
+            return [];
+        }
+
         return [
             Attachment::fromData(fn (): string => app(InvoicePdf::class)->render($this->invoice), "{$this->invoice->nrfactspec}.pdf")
                 ->withMime('application/pdf'),
         ];
+    }
+
+    /**
+     * An unsaved invoice cannot be read again by the worker, so it is queued whole.
+     */
+    protected function getSerializedPropertyValue(mixed $value, $withRelations = true): mixed
+    {
+        return $value instanceof Invoice && ! $value->exists
+            ? $value
+            : $this->getSerializedModelValue($value, $withRelations);
     }
 }
