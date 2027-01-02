@@ -17,7 +17,7 @@ use OpenApi\Attributes as OA;
             property: 'client',
             required: ['pj', 'den', 'adresa1', 'oras', 'idjudet'],
             properties: [
-                new OA\Property(property: 'pj', type: 'boolean', example: false, description: 'true = company, found by cnpcui; false = person, found by email'),
+                new OA\Property(property: 'pj', type: 'boolean', example: false, description: 'true = company, found by cnpcui; false = person, found by email. An existing client is updated with the details given here; those left out or empty stay as they are in the ERP.'),
                 new OA\Property(property: 'den', type: 'string', maxLength: 100, example: 'Popescu', description: 'Company name or last name'),
                 new OA\Property(property: 'prenume', type: 'string', maxLength: 60, example: 'Ana', description: 'Required for a person', nullable: true),
                 new OA\Property(property: 'cnpcui', type: 'string', maxLength: 20, example: 'RO12345678', description: 'Company (pj: true): tax number, required, with or without RO. Person (pj: false): CNP of exactly 13 digits, or null', nullable: true),

@@ -55,7 +55,7 @@ class OrderService
             $cost = $this->takeFromStock($order['produse'], $products);
             $lines = array_map(fn (array $item): array => $this->line($item, $products->find($item['idprod'])), $order['produse']);
 
-            $client = $this->findOrRegisterClient($order['client']);
+            $client = $this->updateOrRegisterClient($order['client']);
 
             $number = (int) $lastNumber + 1;
             DB::table('dbo.gest')->where('nrgest', $warehouse)->update(['nrf' => $number]);
@@ -365,14 +365,50 @@ class OrderService
     }
 
     /**
-     * An existing client keeps the details from the ERP.
+     * An existing client gets the details given in the order; those left out stay as they
+     * are in the ERP, and so does the tax number of a company, which it was found by.
      *
      * @param  array<string, mixed>  $data
      */
-    private function findOrRegisterClient(array $data): Client
+    private function updateOrRegisterClient(array $data): Client
     {
-        return $this->clientQuery($data)->lock(self::ROW_LOCK)->first()
-            ?? $this->registerClient($data, (bool) $data['pj']);
+        $isCompany = (bool) $data['pj'];
+        $client = $this->clientQuery($data)->lock(self::ROW_LOCK)->first();
+
+        if ($client === null) {
+            return $this->registerClient($data, $isCompany);
+        }
+
+        $details = $this->clientDetails($data);
+
+        if (! $isCompany && ($data['cnpcui'] ?? null) !== Client::NO_CNP) {
+            $details['cnpcui'] = $data['cnpcui'] ?? '';
+        }
+
+        $client->forceFill(array_filter($details, filled(...)))->save();
+
+        return $client;
+    }
+
+    /**
+     * The client columns that come from the order, blank where the order has no value.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, string>
+     */
+    private function clientDetails(array $data): array
+    {
+        return [
+            'den' => $data['den'],
+            'prenume' => $data['prenume'] ?? '',
+            'nrc' => $data['nrc'] ?? '',
+            'email' => $data['email'] ?? '',
+            'tel' => $data['tel'] ?? '',
+            'adresa1' => $data['adresa1'],
+            'oras' => $data['oras'],
+            'judet' => (string) $data['idjudet'],
+            'cp' => $data['cp'] ?? '',
+        ];
     }
 
     /**
@@ -395,19 +431,11 @@ class OrderService
         return Client::forceCreate([
             ...$blank,
             ...$disabled,
+            ...$this->clientDetails($data),
             'idfirma' => 1,
             'activ' => true,
             'pj' => $isCompany,
             'cnpcui' => $isCompany ? Client::normalizeTaxNumber($data['cnpcui']) : ($data['cnpcui'] ?? Client::NO_CNP),
-            'den' => $data['den'],
-            'prenume' => $data['prenume'] ?? '',
-            'nrc' => $data['nrc'] ?? '',
-            'email' => $data['email'] ?? '',
-            'tel' => $data['tel'] ?? '',
-            'adresa1' => $data['adresa1'],
-            'oras' => $data['oras'],
-            'judet' => (string) $data['idjudet'],
-            'cp' => $data['cp'] ?? '',
             'tara' => 1,
             'modp' => 'Numerar',
             'discount' => 0,

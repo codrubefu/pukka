@@ -295,7 +295,7 @@ test('registers a company with its tax number', function () {
     $this->assertDatabaseHas('dbo.client', ['pj' => true, 'den' => 'Exemplu SRL', 'cnpcui' => 'RO12345678', 'nrc' => 'J40/1/2020']);
 });
 
-test('reuses a company whichever way its tax number is written', function (string $stored, string $sent) {
+test('updates a company whichever way its tax number is written', function (string $stored, string $sent) {
     Sanctum::actingAs(User::factory()->create());
     $product = stockedProduct();
     $client = Client::factory()->company()->create(['cnpcui' => $stored, 'den' => 'Nume vechi', 'soldcurent' => 100]);
@@ -305,7 +305,7 @@ test('reuses a company whichever way its tax number is written', function (strin
         ->assertJsonPath('data.idcl', $client->idcl);
 
     $this->assertDatabaseCount('dbo.client', 1);
-    $this->assertDatabaseHas('dbo.client', ['den' => 'Nume vechi', 'soldcurent' => 110]);
+    $this->assertDatabaseHas('dbo.client', ['den' => 'Exemplu SRL', 'cnpcui' => $stored, 'soldcurent' => 110]);
     $this->assertDatabaseHas('dbo.trzfact', ['soldcl' => 100]);
 })->with([
     'same' => ['RO12345678', 'RO12345678'],
@@ -314,18 +314,61 @@ test('reuses a company whichever way its tax number is written', function (strin
     'stored with a space' => ['RO 12345678', '12345678'],
 ]);
 
-test('reuses a person by email but never a company with that email', function () {
+test('updates a person by email but never a company with that email', function () {
     Sanctum::actingAs(User::factory()->create());
     $product = stockedProduct();
-    Client::factory()->company()->create(['email' => 'ana@example.com']);
+    $company = Client::factory()->company()->create(['email' => 'ana@example.com', 'den' => 'Firma SRL']);
     $person = Client::factory()->create(['email' => 'ANA@example.com', 'den' => 'Nume vechi']);
 
     $this->postJson('/api/v1/orders', orderPayload([['idprod' => $product->idprod, 'cant' => 1, 'pret' => 10]]))
         ->assertCreated()
         ->assertJsonPath('data.idcl', $person->idcl);
 
-    $this->assertDatabaseHas('dbo.client', ['idcl' => $person->idcl, 'den' => 'Nume vechi']);
+    $this->assertDatabaseHas('dbo.client', ['idcl' => $person->idcl, 'den' => 'Popescu']);
+    $this->assertDatabaseHas('dbo.client', ['idcl' => $company->idcl, 'den' => 'Firma SRL']);
 });
+
+test('an existing client gets the details from the order and keeps its ERP settings', function () {
+    Sanctum::actingAs(User::factory()->create());
+    $product = stockedProduct();
+    $client = Client::factory()->create([
+        'email' => 'ana@example.com', 'den' => 'Nume vechi', 'prenume' => 'Vechi', 'tel' => '0711111111', 'adresa1' => 'Str. Veche 9',
+        'oras' => 'Iasi', 'judet' => '1', 'cp' => '700000', 'discount' => 0.1, 'termenp' => 30, 'utilizator' => 'CASA1',
+    ]);
+
+    $this->postJson('/api/v1/orders', orderPayload(
+        [['idprod' => $product->idprod, 'cant' => 1, 'pret' => 10]],
+        ['tel' => '0700000000', 'cp' => '010101', 'nrc' => 'F40/1/2020', 'cnpcui' => '2900101123456'],
+    ))->assertCreated();
+
+    $this->assertDatabaseCount('dbo.client', 1);
+    $this->assertDatabaseHas('dbo.client', [
+        'idcl' => $client->idcl, 'den' => 'Popescu', 'prenume' => 'Ana', 'tel' => '0700000000', 'adresa1' => 'Str. Exemplu 1',
+        'oras' => 'Bucuresti', 'judet' => '2', 'cp' => '010101', 'nrc' => 'F40/1/2020', 'cnpcui' => '2900101123456',
+        'discount' => 0.1, 'termenp' => 30, 'utilizator' => 'CASA1',
+    ]);
+});
+
+test('an existing client keeps the details that the order leaves out', function (array $stored, array $sent) {
+    Sanctum::actingAs(User::factory()->create());
+    $product = stockedProduct();
+    $stored = [...$stored, 'tel' => '0711111111', 'cp' => '700000', 'nrc' => 'J22/1/2010'];
+    $client = Client::factory()->create($stored);
+
+    $this->postJson('/api/v1/orders', orderPayload([['idprod' => $product->idprod, 'cant' => 1, 'pret' => 10]], $sent))
+        ->assertCreated()
+        ->assertJsonPath('data.idcl', $client->idcl);
+
+    $this->assertDatabaseHas('dbo.client', ['idcl' => $client->idcl, ...$stored]);
+})->with([
+    'person, fields missing' => [['email' => 'ana@example.com', 'cnpcui' => '2900101123456'], []],
+    'person, fields empty' => [
+        ['email' => 'ana@example.com', 'cnpcui' => '2900101123456'],
+        ['tel' => '', 'cp' => null, 'nrc' => '', 'cnpcui' => null],
+    ],
+    'person, placeholder CNP' => [['email' => 'ana@example.com', 'cnpcui' => '2900101123456'], ['cnpcui' => Client::NO_CNP]],
+    'company without email' => [['pj' => true, 'email' => 'firma@example.com', 'cnpcui' => 'RO12345678'], companyData('RO12345678')],
+]);
 
 test('takes the stock from the oldest layers of the shop warehouse and adds up their cost', function () {
     Sanctum::actingAs(User::factory()->create());
@@ -404,11 +447,14 @@ test('an order can take all that unclosed registers left and writes off only its
 test('rejects unknown and inactive products', function () {
     Sanctum::actingAs(User::factory()->create());
     $inactive = Product::factory()->inactive()->create();
+    Client::factory()->create(['email' => 'ana@example.com', 'den' => 'Nume vechi']);
 
     $this->postJson('/api/v1/orders', orderPayload([
         ['idprod' => $inactive->idprod, 'cant' => 1, 'pret' => 10],
         ['idprod' => 999999, 'cant' => 1, 'pret' => 10],
     ]))->assertUnprocessable()->assertOnlyJsonValidationErrors(['produse.0.idprod', 'produse.1.idprod']);
+
+    $this->assertDatabaseHas('dbo.client', ['den' => 'Nume vechi']);
 });
 
 test('sending the same order number again returns the first invoice', function () {
@@ -417,8 +463,10 @@ test('sending the same order number again returns the first invoice', function (
     $payload = orderPayload([['idprod' => $product->idprod, 'cant' => 1, 'pret' => 10]]);
 
     $first = $this->postJson('/api/v1/orders', $payload)->assertCreated();
+    $payload['client']['den'] = 'Alt nume';
     $second = $this->postJson('/api/v1/orders', $payload)->assertOk();
 
+    $this->assertDatabaseHas('dbo.client', ['den' => 'Popescu']);
     expect($second->json())->toBe($first->json())
         ->and(lastInvoiceNumber())->toBe(1699);
     $this->assertDatabaseCount('dbo.trzfact', 1);
@@ -528,11 +576,11 @@ test('the worker sends an in-shop order to the client and to all admins without 
     }
 });
 
-test('an in-shop order emails a known company at its ERP address and leaves its balance alone', function () {
+test('an in-shop order emails a known company at its ERP address and leaves it unchanged', function () {
     Mail::fake();
     Sanctum::actingAs(User::factory()->create());
     $product = stockedProduct();
-    $client = Client::factory()->company()->create(['cnpcui' => 'RO12345678', 'email' => 'firma@example.com', 'soldcurent' => 5]);
+    $client = Client::factory()->company()->create(['cnpcui' => 'RO12345678', 'email' => 'firma@example.com', 'den' => 'Nume vechi', 'soldcurent' => 5]);
 
     $this->postJson('/api/v1/orders', [
         ...orderPayload([['idprod' => $product->idprod, 'cant' => 1, 'pret' => 10]], companyData('RO12345678')),
@@ -540,7 +588,7 @@ test('an in-shop order emails a known company at its ERP address and leaves its 
     ])->assertCreated()->assertJsonPath('data.idcl', $client->idcl);
 
     Mail::assertQueued(OrderConfirmation::class, fn (OrderConfirmation $mail) => $mail->hasTo('firma@example.com'));
-    $this->assertDatabaseHas('dbo.client', ['idcl' => $client->idcl, 'soldcurent' => 5]);
+    $this->assertDatabaseHas('dbo.client', ['idcl' => $client->idcl, 'den' => 'Nume vechi', 'soldcurent' => 5]);
 });
 
 test('an in-shop order without enough stock is rejected and not emailed', function () {

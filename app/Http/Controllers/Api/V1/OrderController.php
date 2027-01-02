@@ -16,7 +16,7 @@ class OrderController extends Controller
 {
     #[OA\Post(
         path: '/api/v1/orders',
-        summary: 'Register the client (or find the existing one), invoice the order and take the products out of stock',
+        summary: 'Register the client (or update the existing one), invoice the order and take the products out of stock',
         security: [['bearerAuth' => []]],
         tags: ['Orders'],
         requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(

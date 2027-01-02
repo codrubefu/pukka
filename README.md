@@ -71,7 +71,7 @@ All endpoints are under `/api/v1`. Everything except `login` requires `Authoriza
 | GET | `/products?per_page=15&page=1` | Active products with their stock, EAN codes and all their prices (paginated, `per_page` ≤ 500) |
 | GET | `/products/{idprod}` | One active product with its stock, EAN codes and all its prices (404 if it is inactive or does not exist) |
 | GET | `/products/stock/{idprod}` | Only the stock of one active product: `{"data": {"stoc": "12.000"}}` (404 if it is inactive or does not exist) |
-| POST | `/orders` | Register the client (or find the existing one), invoice the order and take the products out of stock |
+| POST | `/orders` | Register the client (or update the existing one), invoice the order and take the products out of stock |
 | GET | `/orders/{nrfact}` | One order, with the same fields as the answer of `POST /orders` (404 if it does not exist or was not placed through the API) |
 | GET | `/orders/{nrcmd}/invoice` | The invoice of an order as a PDF file, by the order number of the shop, e.g. `/orders/WEB-1001/invoice` (404 as above) |
 
@@ -102,7 +102,7 @@ Two things can be slightly out of date: the `/products` total (`meta.total`, `me
 - `nrcmd` is the order number in the shop. Sending it again returns the first invoice with 200 instead of 201 and changes nothing, so a failed request can be retried safely.
 - `payment_method` is required: `card`, `payment_on_delivery` or `on_shop`. It is not saved in the ERP.
 - With `on_shop` **nothing is written to the ERP**: no client, invoice or stock change. Products and stock are still checked, and the two emails are sent without an invoice. The answer is 201 with `nrfact` and `nrfactspec` `null`, and the order cannot be read later. As nothing is saved, sending the same `nrcmd` again sends the emails again.
-- Companies (`pj: true`) are found by `cnpcui`, with or without `RO`; people by `email`. An existing client keeps the details from the ERP.
+- Companies (`pj: true`) are found by `cnpcui`, with or without `RO`; people by `email`. An existing client is updated with the details from the order; those left out or empty stay as they are in the ERP, and so does the tax number of a company. Sending the same `nrcmd` again does not update the client.
 - `pret` is the final unit price in RON, VAT included. It is **not** compared with the ERP prices.
 - Too little stock in the `ERP_STOCK_GEST` warehouse (the same `stoc` as in `/products`), or an unknown or inactive product, returns 422.
 - The invoice is unpaid; payments are recorded in the ERP. `ERP_ORDER_COMPID` and `ERP_INVOICE_PERSON` set the station and the issuing person written on it.
